@@ -6,6 +6,12 @@ Büyük video arşivleri için hızlı ve hafif bir Windows kütüphane uygulama
 
 *A fast, lightweight Windows library manager for large video collections: browse by artist, genre, group, tag and rating, with a thumbnail grid and one-click playback in your own player.*
 
+## İndirme
+
+[**Son sürümü indirin**](https://github.com/borasavkar/mediarium/releases/latest): `Mediarium.exe` dosyasını indirip çalıştırın. Kurulum gerektirmez, .NET de gerekmez (Windows 10/11, 64 bit). Exe dijital olarak imzalı olmadığı için Windows SmartScreen ilk açılışta uyarı gösterebilir: "Ek bilgi" → "Yine de çalıştır".
+
+*[Download the latest release](https://github.com/borasavkar/mediarium/releases/latest) and run `Mediarium.exe`. No installation or .NET needed.*
+
 ## Özellikler (v0.1)
 
 - **Hızlı:** On binlerce video belleğe alınır; filtreleme ve arama anında sonuç verir. Liste ve ızgara yalnızca ekranda görünen öğeleri çizer.
