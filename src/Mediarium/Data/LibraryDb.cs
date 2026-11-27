@@ -1,0 +1,293 @@
+using Mediarium.Models;
+using Microsoft.Data.Sqlite;
+
+namespace Mediarium.Data;
+
+/// <summary>
+/// Small SQLite store. The whole library is loaded into memory at start-up
+/// (12k items is tiny), so filtering never touches the disk.
+/// </summary>
+public sealed class LibraryDb : IDisposable
+{
+    private readonly SqliteConnection _cn;
+    private readonly object _lock = new();
+
+    public static string AppDataDir { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mediarium");
+    public static string ThumbDir { get; } = Path.Combine(AppDataDir, "thumbs");
+
+    public LibraryDb(string? file = null)
+    {
+        Directory.CreateDirectory(AppDataDir);
+        Directory.CreateDirectory(ThumbDir);
+        file ??= Path.Combine(AppDataDir, "library.db");
+        _cn = new SqliteConnection($"Data Source={file}");
+        _cn.Open();
+        Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;");
+        Exec("""
+            CREATE TABLE IF NOT EXISTS media(
+              id INTEGER PRIMARY KEY,
+              path TEXT NOT NULL UNIQUE COLLATE NOCASE,
+              rel_dir TEXT NOT NULL, file_name TEXT NOT NULL, ext TEXT NOT NULL,
+              kind INTEGER NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, added INTEGER NOT NULL,
+              duration REAL NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
+              missing INTEGER NOT NULL DEFAULT 0, play_count INTEGER NOT NULL DEFAULT 0, last_played INTEGER,
+              thumb_state INTEGER NOT NULL DEFAULT 0, title TEXT,
+              rating INTEGER NOT NULL DEFAULT 0, rating_from INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS segment(
+              media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+              name TEXT NOT NULL, depth INTEGER NOT NULL, via_link INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS ix_segment_media ON segment(media_id);
+            CREATE TABLE IF NOT EXISTS user_field(
+              media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+              field TEXT NOT NULL, PRIMARY KEY(media_id, field));
+            CREATE TABLE IF NOT EXISTS user_value(
+              media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+              field TEXT NOT NULL, value TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS ix_user_value_media ON user_value(media_id);
+            CREATE TABLE IF NOT EXISTS folder_role(name TEXT PRIMARY KEY COLLATE NOCASE, role INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT);
+            """);
+    }
+
+    private void Exec(string sql)
+    {
+        using var c = _cn.CreateCommand();
+        c.CommandText = sql;
+        c.ExecuteNonQuery();
+    }
+
+    // ---------- settings ----------
+    public string? GetSetting(string key)
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "SELECT value FROM setting WHERE key=$k";
+            c.Parameters.AddWithValue("$k", key);
+            return c.ExecuteScalar() as string;
+        }
+    }
+
+    public void SetSetting(string key, string? value)
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "INSERT INTO setting(key,value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=$v";
+            c.Parameters.AddWithValue("$k", key);
+            c.Parameters.AddWithValue("$v", (object?)value ?? DBNull.Value);
+            c.ExecuteNonQuery();
+        }
+    }
+
+    // ---------- folder roles ----------
+    public Dictionary<string, FolderRole> LoadFolderRoles()
+    {
+        lock (_lock)
+        {
+            var d = new Dictionary<string, FolderRole>(StringComparer.OrdinalIgnoreCase);
+            using var c = _cn.CreateCommand();
+            c.CommandText = "SELECT name, role FROM folder_role";
+            using var r = c.ExecuteReader();
+            while (r.Read()) d[r.GetString(0)] = (FolderRole)r.GetInt32(1);
+            return d;
+        }
+    }
+
+    public void SetFolderRole(string name, FolderRole role)
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            if (role == FolderRole.Auto)
+                c.CommandText = "DELETE FROM folder_role WHERE name=$n";
+            else
+                c.CommandText = "INSERT INTO folder_role(name,role) VALUES($n,$r) ON CONFLICT(name) DO UPDATE SET role=$r";
+            c.Parameters.AddWithValue("$n", name);
+            c.Parameters.AddWithValue("$r", (int)role);
+            c.ExecuteNonQuery();
+        }
+    }
+
+    // ---------- media ----------
+    public List<MediaItem> LoadAll()
+    {
+        lock (_lock)
+        {
+            var byId = new Dictionary<long, MediaItem>();
+            using (var c = _cn.CreateCommand())
+            {
+                c.CommandText = """
+                    SELECT id,path,rel_dir,file_name,ext,kind,size,mtime,added,duration,width,height,
+                           missing,play_count,last_played,thumb_state,title,rating,rating_from FROM media
+                    """;
+                using var r = c.ExecuteReader();
+                while (r.Read())
+                {
+                    var m = new MediaItem
+                    {
+                        Id = r.GetInt64(0), Path = r.GetString(1), RelativeDir = r.GetString(2),
+                        FileName = r.GetString(3), Extension = r.GetString(4), Kind = (MediaKind)r.GetInt32(5),
+                        Size = r.GetInt64(6), Modified = new DateTime(r.GetInt64(7)), Added = new DateTime(r.GetInt64(8)),
+                        Duration = r.GetDouble(9), Width = r.GetInt32(10), Height = r.GetInt32(11),
+                        Missing = r.GetInt32(12) != 0, PlayCount = r.GetInt32(13),
+                        LastPlayed = r.IsDBNull(14) ? null : new DateTime(r.GetInt64(14)),
+                        ThumbState = r.GetInt32(15),
+                    };
+                    if (!r.IsDBNull(16)) m.Title = r.GetString(16);
+                    m.RatingFrom = (RatingSource)r.GetInt32(18);
+                    m.Rating = r.GetInt32(17);
+                    byId[m.Id] = m;
+                }
+            }
+            using (var c = _cn.CreateCommand())
+            {
+                c.CommandText = "SELECT media_id,name,depth,via_link FROM segment";
+                using var r = c.ExecuteReader();
+                while (r.Read())
+                    if (byId.TryGetValue(r.GetInt64(0), out var m))
+                        m.Segments.Add(new FolderSegment(r.GetString(1), r.GetInt32(2), r.GetInt32(3) != 0));
+            }
+            using (var c = _cn.CreateCommand())
+            {
+                c.CommandText = "SELECT media_id,field FROM user_field";
+                using var r = c.ExecuteReader();
+                while (r.Read())
+                    if (byId.TryGetValue(r.GetInt64(0), out var m)) m.UserFields.Add(r.GetString(1));
+            }
+            using (var c = _cn.CreateCommand())
+            {
+                c.CommandText = "SELECT media_id,field,value FROM user_value ORDER BY rowid";
+                using var r = c.ExecuteReader();
+                while (r.Read())
+                    if (byId.TryGetValue(r.GetInt64(0), out var m))
+                    {
+                        var f = r.GetString(1);
+                        if (!m.UserValues.TryGetValue(f, out var l)) m.UserValues[f] = l = new List<string>();
+                        l.Add(r.GetString(2));
+                    }
+            }
+            return byId.Values.ToList();
+        }
+    }
+
+    /// <summary>Inserts or updates file facts and folder segments for many items in one transaction.</summary>
+    public void SaveScanned(IEnumerable<MediaItem> items)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            using var up = _cn.CreateCommand();
+            up.Transaction = tx;
+            up.CommandText = """
+                INSERT INTO media(id,path,rel_dir,file_name,ext,kind,size,mtime,added,duration,width,height,missing,thumb_state,rating,rating_from)
+                VALUES(NULLIF($id,0),$path,$rel,$fn,$ext,$kind,$size,$mtime,$added,$dur,$w,$h,$miss,$ts,$rating,$rf)
+                ON CONFLICT(id) DO UPDATE SET path=$path,rel_dir=$rel,file_name=$fn,ext=$ext,kind=$kind,size=$size,
+                  mtime=$mtime,duration=$dur,width=$w,height=$h,missing=$miss,thumb_state=$ts,rating=$rating,rating_from=$rf
+                RETURNING id
+                """;
+            var p = new Dictionary<string, SqliteParameter>();
+            foreach (var n in new[] { "$id", "$path", "$rel", "$fn", "$ext", "$kind", "$size", "$mtime", "$added", "$dur", "$w", "$h", "$miss", "$ts", "$rating", "$rf" })
+                p[n] = up.Parameters.Add(new SqliteParameter { ParameterName = n }); // type inferred from value
+
+            using var delSeg = _cn.CreateCommand();
+            delSeg.Transaction = tx;
+            delSeg.CommandText = "DELETE FROM segment WHERE media_id=$id";
+            var dsId = delSeg.Parameters.Add("$id", SqliteType.Integer);
+
+            using var insSeg = _cn.CreateCommand();
+            insSeg.Transaction = tx;
+            insSeg.CommandText = "INSERT INTO segment(media_id,name,depth,via_link) VALUES($id,$n,$d,$v)";
+            var isId = insSeg.Parameters.Add("$id", SqliteType.Integer);
+            var isN = insSeg.Parameters.Add("$n", SqliteType.Text);
+            var isD = insSeg.Parameters.Add("$d", SqliteType.Integer);
+            var isV = insSeg.Parameters.Add("$v", SqliteType.Integer);
+
+            foreach (var m in items)
+            {
+                p["$id"].Value = m.Id; p["$path"].Value = m.Path; p["$rel"].Value = m.RelativeDir;
+                p["$fn"].Value = m.FileName; p["$ext"].Value = m.Extension; p["$kind"].Value = (int)m.Kind;
+                p["$size"].Value = m.Size; p["$mtime"].Value = m.Modified.Ticks; p["$added"].Value = m.Added.Ticks;
+                p["$dur"].Value = m.Duration; p["$w"].Value = m.Width; p["$h"].Value = m.Height;
+                p["$miss"].Value = m.Missing ? 1 : 0; p["$ts"].Value = m.ThumbState;
+                p["$rating"].Value = m.Rating; p["$rf"].Value = (int)m.RatingFrom;
+                m.Id = Convert.ToInt64(up.ExecuteScalar());
+
+                dsId.Value = m.Id; delSeg.ExecuteNonQuery();
+                foreach (var s in m.Segments)
+                {
+                    isId.Value = m.Id; isN.Value = s.Name; isD.Value = s.Depth; isV.Value = s.ViaShortcut ? 1 : 0;
+                    insSeg.ExecuteNonQuery();
+                }
+            }
+            tx.Commit();
+        }
+    }
+
+    public void SaveProbe(MediaItem m)
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "UPDATE media SET duration=$d,width=$w,height=$h,thumb_state=$t WHERE id=$id";
+            c.Parameters.AddWithValue("$d", m.Duration);
+            c.Parameters.AddWithValue("$w", m.Width);
+            c.Parameters.AddWithValue("$h", m.Height);
+            c.Parameters.AddWithValue("$t", m.ThumbState);
+            c.Parameters.AddWithValue("$id", m.Id);
+            c.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Saves user edits (title, rating, typed values) for the given items.</summary>
+    public void SaveUserEdits(IEnumerable<MediaItem> items)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            foreach (var m in items)
+            {
+                using (var c = _cn.CreateCommand())
+                {
+                    c.Transaction = tx;
+                    c.CommandText = """
+                        UPDATE media SET title=$t, rating=$r, rating_from=$rf, play_count=$pc, last_played=$lp WHERE id=$id;
+                        DELETE FROM user_field WHERE media_id=$id;
+                        DELETE FROM user_value WHERE media_id=$id;
+                        """;
+                    c.Parameters.AddWithValue("$t", (object?)m.RawTitle ?? DBNull.Value);
+                    c.Parameters.AddWithValue("$r", m.Rating);
+                    c.Parameters.AddWithValue("$rf", (int)m.RatingFrom);
+                    c.Parameters.AddWithValue("$pc", m.PlayCount);
+                    c.Parameters.AddWithValue("$lp", (object?)m.LastPlayed?.Ticks ?? DBNull.Value);
+                    c.Parameters.AddWithValue("$id", m.Id);
+                    c.ExecuteNonQuery();
+                }
+                foreach (var f in m.UserFields)
+                {
+                    using var c = _cn.CreateCommand();
+                    c.Transaction = tx;
+                    c.CommandText = "INSERT INTO user_field(media_id,field) VALUES($id,$f)";
+                    c.Parameters.AddWithValue("$id", m.Id);
+                    c.Parameters.AddWithValue("$f", f);
+                    c.ExecuteNonQuery();
+                    if (!m.UserValues.TryGetValue(f, out var vals)) continue;
+                    foreach (var v in vals)
+                    {
+                        using var cv = _cn.CreateCommand();
+                        cv.Transaction = tx;
+                        cv.CommandText = "INSERT INTO user_value(media_id,field,value) VALUES($id,$f,$v)";
+                        cv.Parameters.AddWithValue("$id", m.Id);
+                        cv.Parameters.AddWithValue("$f", f);
+                        cv.Parameters.AddWithValue("$v", v);
+                        cv.ExecuteNonQuery();
+                    }
+                }
+            }
+            tx.Commit();
+        }
+    }
+
+    public void Dispose() => _cn.Dispose();
+}

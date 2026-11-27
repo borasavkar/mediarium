@@ -1,0 +1,104 @@
+using Mediarium.Models;
+
+namespace Mediarium.ViewModels;
+
+/// <summary>
+/// Right-hand panel. Works for one or many selected items; with many, only the
+/// fields the user actually changes are written to every item.
+/// </summary>
+public sealed class EditModel : Observable
+{
+    public const string Mixed = "(çeşitli)";
+    private List<MediaItem> _items = new();
+    private readonly Dictionary<string, string> _original = new();
+
+    public IReadOnlyList<MediaItem> Items => _items;
+    public bool HasItems => _items.Count > 0;
+    public bool IsSingle => _items.Count == 1;
+    public MediaItem? First => _items.FirstOrDefault();
+    public string Caption => _items.Count switch
+    {
+        0 => "Seçili öğe yok",
+        1 => _items[0].FileName,
+        var n => $"{n:N0} öğe seçili",
+    };
+
+    private string _title = "", _artist = "", _genre = "", _group = "", _tags = "";
+    public string Title { get => _title; set => Set(ref _title, value); }
+    public string Artist { get => _artist; set => Set(ref _artist, value); }
+    public string Genre { get => _genre; set => Set(ref _genre, value); }
+    public string Group { get => _group; set => Set(ref _group, value); }
+    public string Tags { get => _tags; set => Set(ref _tags, value); }
+
+    public void Load(IEnumerable<MediaItem> items)
+    {
+        _items = items.ToList();
+        _original.Clear();
+        _title = Common(m => m.Title);
+        _artist = Common(m => Join(m.Get(Fields.Artist)));
+        _genre = Common(m => Join(m.Get(Fields.Genre)));
+        _group = Common(m => Join(m.Get(Fields.Group)));
+        _tags = Common(m => Join(m.Get(Fields.Tag)));
+        _original["title"] = _title; _original[Fields.Artist] = _artist; _original[Fields.Genre] = _genre;
+        _original[Fields.Group] = _group; _original[Fields.Tag] = _tags;
+        foreach (var n in new[] { nameof(Title), nameof(Artist), nameof(Genre), nameof(Group), nameof(Tags),
+                     nameof(HasItems), nameof(IsSingle), nameof(First), nameof(Caption) })
+            Notify(n);
+    }
+
+    public bool IsDirty =>
+        _original.Count > 0 && (_title != _original["title"] || _artist != _original[Fields.Artist] ||
+        _genre != _original[Fields.Genre] || _group != _original[Fields.Group] || _tags != _original[Fields.Tag]);
+
+    /// <summary>Writes changed fields into the items. Returns true if anything changed.</summary>
+    public bool Apply()
+    {
+        if (!IsDirty) return false;
+        foreach (var m in _items)
+        {
+            if (_title != _original["title"] && _title != Mixed)
+                m.Title = _items.Count == 1 || _title.Length > 0 ? _title : "";
+            ApplyField(m, Fields.Artist, _artist);
+            ApplyField(m, Fields.Genre, _genre);
+            ApplyField(m, Fields.Group, _group);
+            ApplyField(m, Fields.Tag, _tags);
+            m.RefreshComputed();
+        }
+        Load(_items);
+        return true;
+    }
+
+    private void ApplyField(MediaItem m, string field, string text)
+    {
+        if (text == _original[field] || text == Mixed) return;
+        m.UserFields.Add(field);
+        m.UserValues[field] = Split(text);
+    }
+
+    /// <summary>Drops the user's typed values so the folder-derived ones come back.</summary>
+    public void ResetToFolders()
+    {
+        foreach (var m in _items)
+        {
+            m.UserFields.Clear();
+            m.UserValues.Clear();
+            m.RefreshComputed();
+        }
+        Load(_items);
+    }
+
+    public static List<string> Split(string text) =>
+        text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    private static string Join(IEnumerable<string> v) => string.Join("; ", v);
+
+    private string Common(Func<MediaItem, string> get)
+    {
+        if (_items.Count == 0) return "";
+        var first = get(_items[0]);
+        for (int i = 1; i < _items.Count; i++)
+            if (get(_items[i]) != first) return Mixed;
+        return first;
+    }
+}

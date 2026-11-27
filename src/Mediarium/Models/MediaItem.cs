@@ -1,0 +1,117 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows.Media.Imaging;
+
+namespace Mediarium.Models;
+
+public enum MediaKind { Video = 0, Photo = 1 }
+
+/// <summary>Where a rating came from. Higher value wins.</summary>
+public enum RatingSource { None = 0, Folder = 1, FileName = 2, User = 3 }
+
+/// <summary>Multi-valued fields a media item can have.</summary>
+public static class Fields
+{
+    public const string Artist = "artist";
+    public const string Genre = "genre";
+    public const string Group = "group";
+    public const string Tag = "tag";
+    public static readonly string[] All = { Artist, Genre, Group, Tag };
+}
+
+/// <summary>A folder (or shortcut folder) the media item sits in, one entry per path segment.</summary>
+public sealed record FolderSegment(string Name, int Depth, bool ViaShortcut);
+
+public sealed class MediaItem : INotifyPropertyChanged
+{
+    public long Id { get; set; }
+    public string Path { get; set; } = "";
+    public string RelativeDir { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string Extension { get; set; } = "";
+    public MediaKind Kind { get; set; }
+    public long Size { get; set; }
+    public DateTime Modified { get; set; }
+    public DateTime Added { get; set; }
+    public double Duration { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Missing { get; set; }
+    public int PlayCount { get; set; }
+    public DateTime? LastPlayed { get; set; }
+
+    /// <summary>0 = not tried, 1 = ok, 2 = failed.</summary>
+    public int ThumbState { get; set; }
+
+    public List<FolderSegment> Segments { get; } = new();
+
+    /// <summary>Values that came from folder names (recomputed when folder roles change).</summary>
+    public Dictionary<string, List<string>> FolderValues { get; } = new();
+
+    /// <summary>Values the user typed. When a field has user values, folder values for it are ignored.</summary>
+    public Dictionary<string, List<string>> UserValues { get; } = new();
+
+    /// <summary>Fields the user explicitly edited (even to empty).</summary>
+    public HashSet<string> UserFields { get; } = new();
+
+    private string? _title;
+    public string Title
+    {
+        get => string.IsNullOrWhiteSpace(_title) ? System.IO.Path.GetFileNameWithoutExtension(FileName) : _title!;
+        set { _title = value; Notify(); }
+    }
+    public string? RawTitle => _title;
+
+    private int _rating;
+    public RatingSource RatingFrom { get; set; }
+    public int Rating
+    {
+        get => _rating;
+        set { _rating = Math.Clamp(value, 0, 5); Notify(); Notify(nameof(Stars)); }
+    }
+    public string Stars => _rating == 0 ? "" : new string('★', _rating) + new string('☆', 5 - _rating);
+
+    public IReadOnlyList<string> Get(string field)
+    {
+        if (UserFields.Contains(field))
+            return UserValues.TryGetValue(field, out var u) ? u : Array.Empty<string>();
+        return FolderValues.TryGetValue(field, out var f) ? f : Array.Empty<string>();
+    }
+
+    public string Artists => string.Join(", ", Get(Fields.Artist));
+    public string Genres => string.Join(", ", Get(Fields.Genre));
+    public string Groups => string.Join(", ", Get(Fields.Group));
+    public string Tags => string.Join(", ", Get(Fields.Tag));
+
+    public string DurationText => Duration <= 0 ? "" :
+        TimeSpan.FromSeconds(Duration) is var t && t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
+    public string ResolutionText => Height > 0 ? $"{Width}×{Height}" : "";
+    public string SizeText => Size >= 1L << 30 ? $"{Size / (double)(1L << 30):0.00} GB" : $"{Size / (double)(1L << 20):0} MB";
+
+    /// <summary>Lower-case text used by the search box.</summary>
+    public string SearchText { get; private set; } = "";
+
+    public void RefreshComputed()
+    {
+        SearchText = string.Join(' ', Title, FileName, RelativeDir, Artists, Genres, Groups, Tags).ToLowerInvariant();
+        Notify(nameof(Title)); Notify(nameof(Artists)); Notify(nameof(Genres));
+        Notify(nameof(Groups)); Notify(nameof(Tags));
+    }
+
+    private BitmapSource? _thumb;
+    /// <summary>Loaded lazily by the UI; null until a thumbnail exists.</summary>
+    public BitmapSource? Thumbnail
+    {
+        get
+        {
+            if (_thumb == null) Services.ThumbnailCache.Request(this);
+            return _thumb;
+        }
+        set { _thumb = value; Notify(); }
+    }
+    public bool ThumbRequested { get; set; }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public void Notify([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
