@@ -491,3 +491,4 @@ publish/
 
 # Claude Code local settings
 .claude/
+publish-*/

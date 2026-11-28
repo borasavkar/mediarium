@@ -50,7 +50,7 @@ public sealed class MainViewModel : Observable, IDisposable
             new("Başlık", (s, d) => d ? s.OrderByDescending(m => m.Title, cmp) : s.OrderBy(m => m.Title, cmp)),
             new("Sanatçı", (s, d) => (d ? s.OrderByDescending(m => m.Artists, cmp) : s.OrderBy(m => m.Artists, cmp)).ThenBy(m => m.Title, cmp)),
             new("Puan", (s, d) => By(s, !d, m => m.Rating).ThenBy(m => m.Title, cmp)),
-            new("Eklenme tarihi", (s, d) => By(s, !d, m => m.Added)),
+            new("Eklenme tarihi", (s, d) => By(s, !d, m => m.Added).ThenBy(m => m.Title, cmp)),
             new("Dosya tarihi", (s, d) => By(s, !d, m => m.Modified)),
             new("Süre", (s, d) => By(s, !d, m => m.Duration)),
             new("Boyut", (s, d) => By(s, !d, m => m.Size)),
@@ -62,7 +62,7 @@ public sealed class MainViewModel : Observable, IDisposable
             new("Çözünürlük", (s, d) => By(s, !d, m => m.Height).ThenBy(m => m.Title, cmp)),
             new("Dosya türü", (s, d) => (d ? s.OrderByDescending(m => m.Extension) : s.OrderBy(m => m.Extension)).ThenBy(m => m.Title, cmp)),
         };
-        _sort = SortOptions[0];
+        _sort = SortOptions.First(o => o.Title == "Eklenme tarihi"); // newest first when the app opens
 
         ScanCommand = new RelayCommand(() => _ = ScanAsync(), () => !IsBusy && Directory.Exists(LibraryRoot));
         PlayCommand = new RelayCommand(p => Play(p as MediaItem ?? Edit.First), _ => Edit.HasItems);

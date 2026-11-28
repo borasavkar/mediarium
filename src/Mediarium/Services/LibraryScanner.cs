@@ -114,6 +114,10 @@ public static class LibraryScanner
 
             item.Missing = false;
             item.FileName = fi.Name;
+            // "Added" = when the file came into the folder: Windows' creation date (a copy gets the copy time).
+            // Older entries only have the first-scan time, so the earlier of the two wins.
+            var created = fi.CreationTimeUtc;
+            if (created.Year > 1980 && (item.Added == default || created < item.Added)) item.Added = created;
             item.Extension = fi.Extension.TrimStart('.').ToLowerInvariant();
             var rel = Path.GetRelativePath(root, fi.DirectoryName!);
             item.RelativeDir = rel == "." ? "" : rel;
@@ -148,7 +152,7 @@ public static class LibraryScanner
 
     /// <summary>Everything the scan can change about an item, as one string.</summary>
     private static string Signature(MediaItem m) =>
-        string.Join("|", m.Path, m.Size, m.Modified.Ticks, m.Missing, m.FileName, m.RelativeDir,
+        string.Join("|", m.Path, m.Size, m.Modified.Ticks, m.Added.Ticks, m.Missing, m.FileName, m.RelativeDir,
             string.Join("/", m.Segments.Select(s => $"{s.Name}:{s.Depth}:{s.ViaShortcut}")));
 
     private static void AddSegments(MediaItem item, string relDir, bool viaShortcut)

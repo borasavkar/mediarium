@@ -343,7 +343,7 @@ public sealed class LibraryDb : IDisposable
             up.CommandText = """
                 INSERT INTO media(id,path,rel_dir,file_name,ext,kind,size,mtime,added,duration,width,height,missing,thumb_state,rating,rating_from,tags_read)
                 VALUES(NULLIF($id,0),$path,$rel,$fn,$ext,$kind,$size,$mtime,$added,$dur,$w,$h,$miss,$ts,$rating,$rf,$tr)
-                ON CONFLICT(id) DO UPDATE SET path=$path,rel_dir=$rel,file_name=$fn,ext=$ext,kind=$kind,size=$size,
+                ON CONFLICT(id) DO UPDATE SET path=$path,rel_dir=$rel,file_name=$fn,ext=$ext,kind=$kind,size=$size,added=$added,
                   mtime=$mtime,duration=$dur,width=$w,height=$h,missing=$miss,thumb_state=$ts,rating=$rating,rating_from=$rf,tags_read=$tr
                 ON CONFLICT(path) DO UPDATE SET rel_dir=$rel,file_name=$fn,ext=$ext,kind=$kind,size=$size,
                   mtime=$mtime,missing=$miss
