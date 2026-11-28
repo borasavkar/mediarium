@@ -11,6 +11,7 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolVis"/>
         <local:InverseBoolToVisibilityConverter x:Key="InverseBoolVis"/>
+        <ContextMenu x:Key="ItemMenu" x:Shared="False"/>
     </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding FocusSearchCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
@@ -169,7 +170,7 @@
                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                      VirtualizingPanel.CacheLengthUnit="Page" VirtualizingPanel.CacheLength="1"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     SelectionChanged="Items_SelectionChanged" MouseDoubleClick="Items_DoubleClick" KeyDown="Items_KeyDown"
+                     SelectionChanged="Items_SelectionChanged" MouseDoubleClick="Items_DoubleClick" PreviewKeyDown="Items_KeyDown" PreviewMouseRightButtonDown="Items_RightButtonDown" ContextMenuOpening="Items_ContextMenuOpening" ContextMenu="{StaticResource ItemMenu}"
                      Visibility="{Binding IsGridView, Converter={StaticResource BoolVis}}">
                 <ListBox.ItemsPanel>
                     <ItemsPanelTemplate>
@@ -188,7 +189,7 @@
                             </Grid>
                             <TextBlock Text="{Binding Title}" Margin="2,5,2,0" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
                             <TextBlock Text="{Binding Artists}" Margin="2,1,2,0" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" FontSize="12"/>
-                            <TextBlock Text="{Binding Stars}" Margin="2,0" Foreground="{StaticResource Star}" FontSize="12"/>
+                            <local:StarRating Value="{Binding Rating}" StarSize="13" Margin="1,1,0,0" HorizontalAlignment="Left"/>
                         </StackPanel>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
@@ -197,11 +198,11 @@
             <!-- ===== items: list ===== -->
             <DataGrid x:Name="ItemsList" Grid.Column="2" AutoGenerateColumns="False" IsReadOnly="True"
                       SelectionMode="Extended" SelectionUnit="FullRow" HeadersVisibility="Column" GridLinesVisibility="None"
-                      Background="{StaticResource Bg}" RowBackground="{StaticResource Bg}" AlternatingRowBackground="#232428"
-                      Foreground="{StaticResource Text}" BorderThickness="0" RowHeight="24" CanUserSortColumns="False"
+                      Background="{StaticResource Bg}" AlternationCount="2"
+                      Foreground="{StaticResource Text}" BorderThickness="0" RowHeight="24" CanUserSortColumns="True" Sorting="ItemsList_Sorting"
                       EnableRowVirtualization="True" EnableColumnVirtualization="True"
                       VirtualizingPanel.VirtualizationMode="Recycling"
-                      SelectionChanged="Items_SelectionChanged" MouseDoubleClick="Items_DoubleClick" KeyDown="Items_KeyDown"
+                      SelectionChanged="Items_SelectionChanged" MouseDoubleClick="Items_DoubleClick" PreviewKeyDown="Items_KeyDown" PreviewMouseRightButtonDown="Items_RightButtonDown" ContextMenuOpening="Items_ContextMenuOpening" ContextMenu="{StaticResource ItemMenu}"
                       Visibility="{Binding IsGridView, Converter={StaticResource InverseBoolVis}}">
                 <DataGrid.Resources>
                     <Style TargetType="DataGridColumnHeader">
@@ -212,6 +213,10 @@
                         <Setter Property="BorderThickness" Value="0,0,1,1"/>
                     </Style>
                     <Style TargetType="DataGridCell">
+                        <!-- Set explicitly: otherwise Windows' own selection colours turn the text black when the list loses focus. -->
+                        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                         <Setter Property="BorderThickness" Value="0"/>
                         <Setter Property="Padding" Value="6,0"/>
                         <Setter Property="Template">
@@ -224,8 +229,18 @@
                             </Setter.Value>
                         </Setter>
                     </Style>
+                    <!-- Row colours come only from this style (DataGrid's own RowBackground would hide the selection). -->
                     <Style TargetType="DataGridRow">
+                        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                        <Setter Property="Background" Value="{StaticResource Bg}"/>
+                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                         <Style.Triggers>
+                            <Trigger Property="ItemsControl.AlternationIndex" Value="1">
+                                <Setter Property="Background" Value="#232428"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{StaticResource Card}"/>
+                            </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter Property="Background" Value="{StaticResource AccentSoft}"/>
                             </Trigger>
@@ -233,21 +248,23 @@
                     </Style>
                 </DataGrid.Resources>
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Başlık" Binding="{Binding Title}" Width="3*"/>
-                    <DataGridTextColumn Header="Sanatçı" Binding="{Binding Artists}" Width="1.5*"/>
-                    <DataGridTextColumn Header="Tür" Binding="{Binding Genres}" Width="*"/>
-                    <DataGridTextColumn Header="Grup" Binding="{Binding Groups}" Width="*"/>
-                    <DataGridTextColumn Header="Etiket" Binding="{Binding Tags}" Width="*"/>
-                    <DataGridTextColumn Header="Puan" Binding="{Binding Stars}" Width="80">
-                        <DataGridTextColumn.ElementStyle>
-                            <Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Star}"/></Style>
-                        </DataGridTextColumn.ElementStyle>
-                    </DataGridTextColumn>
-                    <DataGridTextColumn Header="Süre" Binding="{Binding DurationText}" Width="60"/>
-                    <DataGridTextColumn Header="Çözünürlük" Binding="{Binding ResolutionText}" Width="85"/>
-                    <DataGridTextColumn Header="Boyut" Binding="{Binding SizeText}" Width="75"/>
-                    <DataGridTextColumn Header="Tür" Binding="{Binding Extension}" Width="45"/>
-                    <DataGridTextColumn Header="Klasör" Binding="{Binding RelativeDir}" Width="1.5*"/>
+                    <DataGridTextColumn Header="Başlık" SortMemberPath="Başlık" Binding="{Binding Title}" Width="3*"/>
+                    <DataGridTextColumn Header="Sanatçı" SortMemberPath="Sanatçı" Binding="{Binding Artists}" Width="1.5*"/>
+                    <DataGridTextColumn Header="Tür" SortMemberPath="Tür" Binding="{Binding Genres}" Width="*"/>
+                    <DataGridTextColumn Header="Grup" SortMemberPath="Grup" Binding="{Binding Groups}" Width="*"/>
+                    <DataGridTextColumn Header="Etiket" SortMemberPath="Etiket" Binding="{Binding Tags}" Width="*"/>
+                    <DataGridTemplateColumn Header="Puan" SortMemberPath="Puan" Width="90">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <local:StarRating Value="{Binding Rating}" StarSize="13" VerticalAlignment="Center"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Süre" SortMemberPath="Süre" Binding="{Binding DurationText}" Width="60"/>
+                    <DataGridTextColumn Header="Çözünürlük" SortMemberPath="Çözünürlük" Binding="{Binding ResolutionText}" Width="85"/>
+                    <DataGridTextColumn Header="Boyut" SortMemberPath="Boyut" Binding="{Binding SizeText}" Width="75"/>
+                    <DataGridTextColumn Header="Uzantı" Binding="{Binding Extension}" Width="55" SortMemberPath="Dosya türü"/>
+                    <DataGridTextColumn Header="Klasör" SortMemberPath="Klasör" Binding="{Binding RelativeDir}" Width="1.5*"/>
                 </DataGrid.Columns>
             </DataGrid>
 
@@ -263,14 +280,11 @@
 
                     <StackPanel IsEnabled="{Binding HasItems}">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                            <Button Style="{StaticResource StarButton}" Content="★" Command="{Binding DataContext.RateCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="1" ToolTip="1 yıldız (tuş 1)"/>
-                            <Button Style="{StaticResource StarButton}" Content="★" Command="{Binding DataContext.RateCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="2" ToolTip="2 yıldız (tuş 2)"/>
-                            <Button Style="{StaticResource StarButton}" Content="★" Command="{Binding DataContext.RateCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="3" ToolTip="3 yıldız (tuş 3)"/>
-                            <Button Style="{StaticResource StarButton}" Content="★" Command="{Binding DataContext.RateCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="4" ToolTip="4 yıldız (tuş 4)"/>
-                            <Button Style="{StaticResource StarButton}" Content="★" Command="{Binding DataContext.RateCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="5" ToolTip="5 yıldız (tuş 5)"/>
-                            <Button Content="Sil" Margin="8,0,0,0" Padding="6,2" Command="{Binding DataContext.RateCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="0" ToolTip="Puanı kaldır (tuş 0)"/>
-                            <TextBlock Text="{Binding First.Stars}" Foreground="{StaticResource Star}" VerticalAlignment="Center" Margin="10,0,0,0"
-                                       Visibility="{Binding IsSingle, Converter={StaticResource BoolVis}}"/>
+                            <!-- Applies to every selected video (no DataContext item of its own). -->
+                            <local:StarRating x:Name="DetailStars" Value="{Binding First.Rating, FallbackValue=0}" StarSize="22"
+                                              VerticalAlignment="Center" ToolTip="Seçili videolara puan ver (tuş 1-5)"/>
+                            <Button Content="Puanı kaldır" Margin="10,0,0,0" Padding="6,2" VerticalAlignment="Center"
+                                    Command="{Binding DataContext.RateCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="0" ToolTip="Puanı kaldır (tuş 0)"/>
                         </StackPanel>
 
                         <TextBlock Text="Başlık" Foreground="{StaticResource Muted}" FontSize="11"/>
@@ -294,6 +308,7 @@
                         <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
                             <Button Content="▶ Oynat" Style="{StaticResource AccentButton}" Command="{Binding DataContext.PlayCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
                             <Button Content="Klasörde göster" Margin="6,0,0,0" Command="{Binding DataContext.ShowInFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                            <Button Content="Adı değiştir…" Margin="6,0,0,0" Click="Rename_Click" IsEnabled="{Binding IsSingle}" ToolTip="Dosyayı yeniden adlandır (F2)"/>
                         </StackPanel>
                     </StackPanel>
 
@@ -316,6 +331,7 @@
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Foreground="{StaticResource Muted}"/>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding ThumbStatus}" Foreground="{StaticResource Muted}" Margin="0,0,20,0"/>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding TagStatus}" Foreground="{StaticResource Muted}" Margin="0,0,20,0"/>
                 <TextBlock Text="{Binding Status}" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
         </Border>

@@ -12,36 +12,40 @@ Büyük video arşivleri için hızlı ve hafif bir Windows kütüphane uygulama
 
 *[Download the latest release](https://github.com/borasavkar/mediarium/releases/latest) and run `Mediarium.exe`. No installation or .NET needed.*
 
-## Özellikler (v0.1)
+## Özellikler
 
-- **Hızlı:** On binlerce video belleğe alınır; filtreleme ve arama anında sonuç verir. Liste ve ızgara yalnızca ekranda görünen öğeleri çizer.
+- **Hızlı:** On binlerce video belleğe alınır; filtreleme ve arama anında sonuç verir. Liste ve ızgara yalnızca ekranda görünen öğeleri çizer. Sıralama Windows Gezgini gibidir (2, 10'dan önce gelir).
 - **Mevcut düzeni içeri alır:**
   - Klasör adları sanatçı, tür, grup ya da etiket olur.
-  - Dosya adındaki `(4stars)` gibi ifadeler puana dönüşür.
-  - `(5stars)` gibi puan klasörleri de puan olarak okunur.
+  - Dosya adındaki `(4stars)` gibi ifadeler ve `(5stars)` gibi puan klasörleri puana dönüşür.
   - Windows kısayolları (`.lnk`) videonun ek klasörleri sayılır.
-- **Klasörlerin anlamını siz belirlersiniz:** Klasör listesinde sağ tıklayıp "Sanatçı / Tür / Grup / Etiket / Yok say" seçeneklerinden birini seçersiniz. Bütün videolar anında güncellenir.
-- **iTunes tarzı gezinme:**
-  - Listelerde Ctrl ile birden fazla değer seçilebilir.
-  - Her listedeki sayılar diğer filtrelere göre güncellenir.
-  - Puan filtresi ve sıralama seçenekleri vardır.
+  - Dosyaların içinde önceden olan sanatçı, tür, etiket, yayımcı ve puan bilgileri okunur. Dönüştürücü program adları gibi anlamsız değerler atlanır; istemediğiniz bir değeri listede sağ tıklayarak gizleyebilirsiniz. Dosyadaki başlık kullanılmaz.
+- **Klasörlerin anlamını siz belirlersiniz:** Klasör listesinde sağ tıklayıp "Sanatçı / Tür / Grup / Etiket / Yok say" seçeneklerinden birini seçersiniz.
+- **iTunes tarzı gezinme ve puanlama:**
+  - Listelerde Ctrl ile birden fazla değer seçilebilir; sayılar diğer filtrelere göre güncellenir.
+  - Puan sütununda silik yıldızlar görünür; fareyle üzerine gelince vereceğiniz puan yanar, tıklayınca kaydedilir. 1–5 ve 0 tuşları da çalışır.
+  - Liste görünümünde sütun başlığına tıklayarak sıralama.
 - **Küçük resimler:** FFmpeg ile arka planda üretilir. Ekranda görünen videolar öne alınır.
-- **Düzenleme:**
-  - Tek videonun ya da birden fazla seçili videonun başlığını, sanatçısını, türünü, grubunu ve etiketlerini değiştirebilirsiniz.
-  - Puan vermek için 1–5 tuşlarını, puanı silmek için 0 tuşunu kullanın.
+- **Düzenleme ve dosya bilgileri:**
+  - Tek ya da çok sayıda videonun başlığını, sanatçısını, türünü, grubunu ve etiketlerini değiştirebilirsiniz.
+  - Değişiklikler dosyaya da yazılır (Ayarlar'dan kapatılabilir): MP4, M4V, MOV ve WMV'de Windows'un kendi yöntemiyle (Gezgin'de Özellikler > Ayrıntılar'da görünür), MKV'de [MKVToolNix](https://mkvtoolnix.download/) kuruluysa dosyanın kendi etiket alanına. MKV'ye yazdıktan sonra sonuç dosyadan yeniden okunup doğrulanır.
+- **Dosya işlemleri (sağ tık menüsü):** Oynat, klasörde göster, yeniden adlandır (o videoyu gösteren kısayollar da güncellenir), Windows özellikleri, sil. Silinen videolar **Geri Dönüşüm Kutusu'na** taşınır; puan ve etiketleri uygulamada saklanır, geri yüklenince geri gelir.
+- **Klasör izleme:** Uygulama açıkken klasöre eklenen, silinen ya da adı değişen videolar birkaç saniye içinde listeye yansır. Gezgin'de adı değişen video tanınır ve bilgilerini korur.
 - **Oynatma:** Çift tıklayın ya da Enter'a basın. Video Windows'un varsayılan programında ya da Ayarlar'da seçtiğiniz oynatıcıda (örneğin VLC) açılır.
-- **Güvenli:** Bu sürüm video dosyalarınızı **değiştirmez, taşımaz, silmez**; yalnızca okur. Bilgiler `%LocalAppData%\Mediarium` klasöründeki veritabanında tutulur.
+- Uygulamanın kendi bilgileri `%LocalAppData%\Mediarium` klasöründeki veritabanında tutulur.
 
 ## Yol haritası
 
-1. ✅ Videolar, mevcut düzenin içeri alınması, filtreleme, oynatma
-2. ⏳ Fotoğraf desteği (aynı kütüphanede "Video / Fotoğraf" seçimi)
-3. ⏳ Bilgileri dosyanın içine yazma (MP4 ve MKV) ve iTunes gibi klasörleri otomatik düzenleme (önizlemeli ve geri alınabilir)
+1. ✅ Videolar, mevcut düzenin içeri alınması, filtreleme, oynatma (v0.1)
+2. ✅ Dosyaya bilgi yazma ve dosyadan okuma, yeniden adlandırma, silme, klasör izleme (v0.2)
+3. ⏳ Fotoğraf desteği (aynı kütüphanede "Video / Fotoğraf" seçimi)
+4. ⏳ iTunes gibi klasörleri otomatik düzenleme (önizlemeli ve geri alınabilir)
 
 ## Gereksinimler
 
 - Windows 10 veya 11
-- Küçük resimler için [FFmpeg](https://ffmpeg.org/). `ffmpeg.exe` ve `ffprobe.exe` PATH'te olmalı ya da Ayarlar'dan klasörleri seçilmeli.
+- Küçük resimler ve MKV bilgilerini okumak için [FFmpeg](https://ffmpeg.org/). `ffmpeg.exe` ve `ffprobe.exe` PATH'te olmalı ya da Ayarlar'dan klasörleri seçilmeli.
+- MKV dosyalarına bilgi yazmak için (isteğe bağlı) [MKVToolNix](https://mkvtoolnix.download/).
 
 ## Derleme
 
@@ -52,7 +56,7 @@ dotnet build src/Mediarium -c Release
 Kurulum gerektirmeyen tek bir exe üretmek için:
 
 ```powershell
-dotnet publish src/Mediarium -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+dotnet publish src/Mediarium -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeAllContentForSelfExtract=true -p:EnableCompressionInSingleFile=true
 ```
 
 ## Lisans

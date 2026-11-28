@@ -7,7 +7,7 @@ namespace Mediarium.Models;
 public enum MediaKind { Video = 0, Photo = 1 }
 
 /// <summary>Where a rating came from. Higher value wins.</summary>
-public enum RatingSource { None = 0, Folder = 1, FileName = 2, User = 3 }
+public enum RatingSource { None = 0, Folder = 1, FileName = 2, User = 3, FileTag = 4 }
 
 /// <summary>Multi-valued fields a media item can have.</summary>
 public static class Fields
@@ -71,12 +71,45 @@ public sealed class MediaItem : INotifyPropertyChanged
     }
     public string Stars => _rating == 0 ? "" : new string('★', _rating) + new string('☆', 5 - _rating);
 
+    /// <summary>Values read from the file itself (MP4/MKV tags), already cleaned of junk.</summary>
+    public Dictionary<string, List<string>> FileValues { get; } = new();
+
+    /// <summary>Stars stored in the file (Windows rating / Matroska RATING), 0 if none.</summary>
+    public int FileRating { get; set; }
+
+    /// <summary>False until the file's own tags have been read (and again after the file changes).</summary>
+    public bool TagsRead { get; set; }
+
+    private readonly Dictionary<string, List<string>> _merged = new();
+
+    /// <summary>
+    /// What the app shows for a field: the user's own values if they edited it,
+    /// otherwise folder values plus the file's own values (minus ignored ones).
+    /// </summary>
     public IReadOnlyList<string> Get(string field)
     {
         if (UserFields.Contains(field))
             return UserValues.TryGetValue(field, out var u) ? u : Array.Empty<string>();
+        if (_merged.TryGetValue(field, out var m)) return m;
         return FolderValues.TryGetValue(field, out var f) ? f : Array.Empty<string>();
     }
+
+    private void RebuildMerged()
+    {
+        _merged.Clear();
+        foreach (var field in Fields.All)
+        {
+            FileValues.TryGetValue(field, out var fromFile);
+            if (fromFile == null || fromFile.Count == 0) continue;
+            var list = FolderValues.TryGetValue(field, out var fromFolder) ? new List<string>(fromFolder) : new List<string>();
+            foreach (var v in fromFile)
+                if (!IgnoredValues.Contains(v) && !list.Contains(v, StringComparer.OrdinalIgnoreCase)) list.Add(v);
+            _merged[field] = list;
+        }
+    }
+
+    /// <summary>Values the user chose to hide when they come from files (e.g. a converter's name as "artist").</summary>
+    public static HashSet<string> IgnoredValues { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public string Artists => string.Join(", ", Get(Fields.Artist));
     public string Genres => string.Join(", ", Get(Fields.Genre));
@@ -86,13 +119,16 @@ public sealed class MediaItem : INotifyPropertyChanged
     public string DurationText => Duration <= 0 ? "" :
         TimeSpan.FromSeconds(Duration) is var t && t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
     public string ResolutionText => Height > 0 ? $"{Width}×{Height}" : "";
-    public string SizeText => Size >= 1L << 30 ? $"{Size / (double)(1L << 30):0.00} GB" : $"{Size / (double)(1L << 20):0} MB";
+    public string SizeText => Size >= 1L << 30 ? $"{Size / (double)(1L << 30):0.00} GB"
+        : Size >= 1L << 20 ? $"{Size / (double)(1L << 20):0} MB"
+        : $"{Math.Max(1, Size / 1024):0} KB";
 
     /// <summary>Lower-case text used by the search box.</summary>
     public string SearchText { get; private set; } = "";
 
     public void RefreshComputed()
     {
+        RebuildMerged();
         SearchText = string.Join(' ', Title, FileName, RelativeDir, Artists, Genres, Groups, Tags).ToLowerInvariant();
         Notify(nameof(Title)); Notify(nameof(Artists)); Notify(nameof(Genres));
         Notify(nameof(Groups)); Notify(nameof(Tags));

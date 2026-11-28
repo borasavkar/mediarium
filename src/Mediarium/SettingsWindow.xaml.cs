@@ -8,6 +8,7 @@ namespace Mediarium;
 public partial class SettingsWindow : Window
 {
     private readonly MainViewModel _vm;
+    private readonly string _ignoredAtStart;
 
     public SettingsWindow(MainViewModel vm)
     {
@@ -15,6 +16,12 @@ public partial class SettingsWindow : Window
         _vm = vm;
         DataContext = vm;
         DataPath.Text = LibraryDb.AppDataDir;
+        IgnoredBox.Text = _ignoredAtStart = vm.IgnoredValuesText;
+        // The list is applied when the window closes (not on every key press).
+        Closing += (_, _) =>
+        {
+            if (IgnoredBox.Text != _ignoredAtStart) _vm.IgnoredValuesText = IgnoredBox.Text;
+        };
     }
 
     private void BrowsePlayer_Click(object sender, RoutedEventArgs e)

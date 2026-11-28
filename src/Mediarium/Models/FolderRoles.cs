@@ -59,10 +59,12 @@ public static partial class FolderRoles
             if (!list.Contains(value, StringComparer.OrdinalIgnoreCase)) list.Add(value);
         }
 
-        if (item.RatingFrom <= RatingSource.FileName)
+        // Priority: what the user set in the app > rating stored in the file > "(4stars)" in the name > rating folder.
+        if (item.RatingFrom != RatingSource.User)
         {
             var fromName = RatingFromName(item.FileName);
-            if (fromName > 0) { item.Rating = fromName; item.RatingFrom = RatingSource.FileName; }
+            if (item.FileRating > 0) { item.Rating = item.FileRating; item.RatingFrom = RatingSource.FileTag; }
+            else if (fromName > 0) { item.Rating = fromName; item.RatingFrom = RatingSource.FileName; }
             else if (folderRating > 0) { item.Rating = folderRating; item.RatingFrom = RatingSource.Folder; }
             else { item.Rating = 0; item.RatingFrom = RatingSource.None; }
         }

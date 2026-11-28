@@ -12,8 +12,10 @@ public sealed class LibraryDb : IDisposable
     private readonly SqliteConnection _cn;
     private readonly object _lock = new();
 
-    public static string AppDataDir { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mediarium");
+    /// <summary>%LocalAppData%\Mediarium, or MEDIARIUM_DATA if set (used for tests with a separate library).</summary>
+    public static string AppDataDir { get; } = Environment.GetEnvironmentVariable("MEDIARIUM_DATA") is { Length: > 0 } custom
+        ? custom
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mediarium");
     public static string ThumbDir { get; } = Path.Combine(AppDataDir, "thumbs");
 
     public LibraryDb(string? file = null)
@@ -47,7 +49,82 @@ public sealed class LibraryDb : IDisposable
             CREATE INDEX IF NOT EXISTS ix_user_value_media ON user_value(media_id);
             CREATE TABLE IF NOT EXISTS folder_role(name TEXT PRIMARY KEY COLLATE NOCASE, role INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS file_value(
+              media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+              field TEXT NOT NULL, value TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS ix_file_value_media ON file_value(media_id);
+            CREATE TABLE IF NOT EXISTS ignored_value(value TEXT PRIMARY KEY COLLATE NOCASE);
+            CREATE TABLE IF NOT EXISTS shortcut(lnk TEXT PRIMARY KEY COLLATE NOCASE, target TEXT NOT NULL COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS ix_shortcut_target ON shortcut(target);
             """);
+        // Columns added after v0.1 (older databases get them here).
+        AddColumnIfMissing("media", "file_rating", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing("media", "tags_read", "INTEGER NOT NULL DEFAULT 0");
+    }
+
+    private void AddColumnIfMissing(string table, string column, string definition)
+    {
+        using var c = _cn.CreateCommand();
+        c.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{column}'";
+        if (Convert.ToInt32(c.ExecuteScalar()) == 0) Exec($"ALTER TABLE {table} ADD COLUMN {column} {definition}");
+    }
+
+    // ---------- tags read from the files ----------
+    /// <summary>Stores what was read from the files' own tags.</summary>
+    public void SaveFileTags(IEnumerable<MediaItem> items)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            using var up = _cn.CreateCommand();
+            up.Transaction = tx;
+            up.CommandText = "UPDATE media SET file_rating=$r, tags_read=$t WHERE id=$id; DELETE FROM file_value WHERE media_id=$id;";
+            var r = up.Parameters.Add(new SqliteParameter { ParameterName = "$r" });
+            var t = up.Parameters.Add(new SqliteParameter { ParameterName = "$t" });
+            var id = up.Parameters.Add(new SqliteParameter { ParameterName = "$id" });
+            using var ins = _cn.CreateCommand();
+            ins.Transaction = tx;
+            ins.CommandText = "INSERT INTO file_value(media_id,field,value) VALUES($id,$f,$v)";
+            var iid = ins.Parameters.Add(new SqliteParameter { ParameterName = "$id" });
+            var f = ins.Parameters.Add(new SqliteParameter { ParameterName = "$f" });
+            var v = ins.Parameters.Add(new SqliteParameter { ParameterName = "$v" });
+            foreach (var m in items)
+            {
+                r.Value = m.FileRating; t.Value = m.TagsRead ? 1 : 0; id.Value = m.Id;
+                up.ExecuteNonQuery();
+                foreach (var (field, list) in m.FileValues)
+                    foreach (var value in list) { iid.Value = m.Id; f.Value = field; v.Value = value; ins.ExecuteNonQuery(); }
+            }
+            tx.Commit();
+        }
+    }
+
+    public HashSet<string> LoadIgnoredValues()
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "SELECT value FROM ignored_value";
+            using var rd = c.ExecuteReader();
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (rd.Read()) set.Add(rd.GetString(0));
+            return set;
+        }
+    }
+
+    public void SetIgnoredValues(IEnumerable<string> values)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            using (var d = _cn.CreateCommand()) { d.Transaction = tx; d.CommandText = "DELETE FROM ignored_value"; d.ExecuteNonQuery(); }
+            using var c = _cn.CreateCommand();
+            c.Transaction = tx;
+            c.CommandText = "INSERT OR IGNORE INTO ignored_value(value) VALUES($v)";
+            var p = c.Parameters.Add(new SqliteParameter { ParameterName = "$v" });
+            foreach (var v in values) { p.Value = v; c.ExecuteNonQuery(); }
+            tx.Commit();
+        }
     }
 
     private void Exec(string sql)
@@ -79,6 +156,75 @@ public sealed class LibraryDb : IDisposable
             c.Parameters.AddWithValue("$v", (object?)value ?? DBNull.Value);
             c.ExecuteNonQuery();
         }
+    }
+
+    // ---------- shortcuts (.lnk files and what they point to) ----------
+    /// <summary>Replaces the stored shortcut list with the one found by the latest scan.</summary>
+    public void SaveShortcuts(IEnumerable<(string Lnk, string Target)> links)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            using (var d = _cn.CreateCommand()) { d.Transaction = tx; d.CommandText = "DELETE FROM shortcut"; d.ExecuteNonQuery(); }
+            using var c = _cn.CreateCommand();
+            c.Transaction = tx;
+            c.CommandText = "INSERT OR REPLACE INTO shortcut(lnk,target) VALUES($l,$t)";
+            var l = c.Parameters.Add(new SqliteParameter { ParameterName = "$l" });
+            var t = c.Parameters.Add(new SqliteParameter { ParameterName = "$t" });
+            foreach (var (lnk, target) in links) { l.Value = lnk; t.Value = target; c.ExecuteNonQuery(); }
+            SetSettingNoLock(tx, "shortcut_index", "1");
+            tx.Commit();
+        }
+    }
+
+    /// <summary>True once a scan has stored the shortcut list (older databases don't have it yet).</summary>
+    public bool HasShortcutIndex => GetSetting("shortcut_index") == "1";
+
+    public List<string> ShortcutsTo(string target)
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "SELECT lnk FROM shortcut WHERE target=$t";
+            c.Parameters.AddWithValue("$t", target);
+            using var r = c.ExecuteReader();
+            var list = new List<string>();
+            while (r.Read()) list.Add(r.GetString(0));
+            return list;
+        }
+    }
+
+    public void DeleteShortcutRows(IEnumerable<string> lnkPaths)
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "DELETE FROM shortcut WHERE lnk=$l";
+            var p = c.Parameters.Add(new SqliteParameter { ParameterName = "$l" });
+            foreach (var l in lnkPaths) { p.Value = l; c.ExecuteNonQuery(); }
+        }
+    }
+
+    public void RetargetShortcuts(string oldTarget, string newTarget)
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "UPDATE shortcut SET target=$n WHERE target=$o";
+            c.Parameters.AddWithValue("$n", newTarget);
+            c.Parameters.AddWithValue("$o", oldTarget);
+            c.ExecuteNonQuery();
+        }
+    }
+
+    private void SetSettingNoLock(SqliteTransaction tx, string key, string value)
+    {
+        using var c = _cn.CreateCommand();
+        c.Transaction = tx;
+        c.CommandText = "INSERT INTO setting(key,value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=$v";
+        c.Parameters.AddWithValue("$k", key);
+        c.Parameters.AddWithValue("$v", value);
+        c.ExecuteNonQuery();
     }
 
     // ---------- folder roles ----------
@@ -120,7 +266,7 @@ public sealed class LibraryDb : IDisposable
             {
                 c.CommandText = """
                     SELECT id,path,rel_dir,file_name,ext,kind,size,mtime,added,duration,width,height,
-                           missing,play_count,last_played,thumb_state,title,rating,rating_from FROM media
+                           missing,play_count,last_played,thumb_state,title,rating,rating_from,file_rating,tags_read FROM media
                     """;
                 using var r = c.ExecuteReader();
                 while (r.Read())
@@ -137,6 +283,8 @@ public sealed class LibraryDb : IDisposable
                     };
                     if (!r.IsDBNull(16)) m.Title = r.GetString(16);
                     m.RatingFrom = (RatingSource)r.GetInt32(18);
+                    m.FileRating = r.GetInt32(19);
+                    m.TagsRead = r.GetInt32(20) != 0;
                     m.Rating = r.GetInt32(17);
                     byId[m.Id] = m;
                 }
@@ -148,6 +296,18 @@ public sealed class LibraryDb : IDisposable
                 while (r.Read())
                     if (byId.TryGetValue(r.GetInt64(0), out var m))
                         m.Segments.Add(new FolderSegment(r.GetString(1), r.GetInt32(2), r.GetInt32(3) != 0));
+            }
+            using (var c = _cn.CreateCommand())
+            {
+                c.CommandText = "SELECT media_id,field,value FROM file_value ORDER BY rowid";
+                using var r = c.ExecuteReader();
+                while (r.Read())
+                    if (byId.TryGetValue(r.GetInt64(0), out var m))
+                    {
+                        var f = r.GetString(1);
+                        if (!m.FileValues.TryGetValue(f, out var l)) m.FileValues[f] = l = new List<string>();
+                        l.Add(r.GetString(2));
+                    }
             }
             using (var c = _cn.CreateCommand())
             {
@@ -181,14 +341,14 @@ public sealed class LibraryDb : IDisposable
             using var up = _cn.CreateCommand();
             up.Transaction = tx;
             up.CommandText = """
-                INSERT INTO media(id,path,rel_dir,file_name,ext,kind,size,mtime,added,duration,width,height,missing,thumb_state,rating,rating_from)
-                VALUES(NULLIF($id,0),$path,$rel,$fn,$ext,$kind,$size,$mtime,$added,$dur,$w,$h,$miss,$ts,$rating,$rf)
+                INSERT INTO media(id,path,rel_dir,file_name,ext,kind,size,mtime,added,duration,width,height,missing,thumb_state,rating,rating_from,tags_read)
+                VALUES(NULLIF($id,0),$path,$rel,$fn,$ext,$kind,$size,$mtime,$added,$dur,$w,$h,$miss,$ts,$rating,$rf,$tr)
                 ON CONFLICT(id) DO UPDATE SET path=$path,rel_dir=$rel,file_name=$fn,ext=$ext,kind=$kind,size=$size,
-                  mtime=$mtime,duration=$dur,width=$w,height=$h,missing=$miss,thumb_state=$ts,rating=$rating,rating_from=$rf
+                  mtime=$mtime,duration=$dur,width=$w,height=$h,missing=$miss,thumb_state=$ts,rating=$rating,rating_from=$rf,tags_read=$tr
                 RETURNING id
                 """;
             var p = new Dictionary<string, SqliteParameter>();
-            foreach (var n in new[] { "$id", "$path", "$rel", "$fn", "$ext", "$kind", "$size", "$mtime", "$added", "$dur", "$w", "$h", "$miss", "$ts", "$rating", "$rf" })
+            foreach (var n in new[] { "$id", "$path", "$rel", "$fn", "$ext", "$kind", "$size", "$mtime", "$added", "$dur", "$w", "$h", "$miss", "$ts", "$rating", "$rf", "$tr" })
                 p[n] = up.Parameters.Add(new SqliteParameter { ParameterName = n }); // type inferred from value
 
             using var delSeg = _cn.CreateCommand();
@@ -211,7 +371,7 @@ public sealed class LibraryDb : IDisposable
                 p["$size"].Value = m.Size; p["$mtime"].Value = m.Modified.Ticks; p["$added"].Value = m.Added.Ticks;
                 p["$dur"].Value = m.Duration; p["$w"].Value = m.Width; p["$h"].Value = m.Height;
                 p["$miss"].Value = m.Missing ? 1 : 0; p["$ts"].Value = m.ThumbState;
-                p["$rating"].Value = m.Rating; p["$rf"].Value = (int)m.RatingFrom;
+                p["$rating"].Value = m.Rating; p["$rf"].Value = (int)m.RatingFrom; p["$tr"].Value = m.TagsRead ? 1 : 0;
                 m.Id = Convert.ToInt64(up.ExecuteScalar());
 
                 dsId.Value = m.Id; delSeg.ExecuteNonQuery();

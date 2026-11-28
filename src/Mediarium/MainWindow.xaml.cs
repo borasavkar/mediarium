@@ -18,9 +18,15 @@ public partial class MainWindow : Window
         FocusSearchCommand = new RelayCommand(() => { SearchBox.Focus(); SearchBox.SelectAll(); });
         InitializeComponent();
         DataContext = _vm;
+        // Stars clicked in the list/grid rate that video; the details panel's stars rate the whole selection.
+        AddHandler(StarRating.RateRequestedEvent, new EventHandler<RateRequestedEventArgs>((_, e) =>
+        {
+            if (e.OriginalSource is StarRating { DataContext: MediaItem m }) _vm.RateItems(new List<MediaItem> { m }, e.Value);
+            else _vm.Rate(e.Value);
+        }));
         _vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(MainViewModel.Items) or nameof(MainViewModel.IsGridView)) SwapItems();
+            if (e.PropertyName is nameof(MainViewModel.Items) or nameof(MainViewModel.IsGridView)) { SwapItems(); ShowSortArrow(); }
         };
         Loaded += async (_, _) =>
         {
@@ -77,7 +83,16 @@ public partial class MainWindow : Window
         var menu = BrowseList.ContextMenu!;
         menu.Items.Clear();
         var entry = FindParent<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext as BrowseEntry;
-        if (entry == null || !_vm.CurrentDimension.IsFolder || FolderRoles.IsRatingFolder(entry.Name))
+        if (entry != null && !_vm.CurrentDimension.IsFolder)
+        {
+            // Artist/genre/group/tag lists: values read from files (e.g. a converter's name) can be hidden.
+            if (!_vm.ComesFromFiles(_vm.CurrentDimension.Key, entry.Name)) { e.Handled = true; return; }
+            var hide = new MenuItem { Header = $"\"{entry.Name}\" değerini dosyalardan gelen bilgilerde gösterme" };
+            hide.Click += (_, _) => _vm.IgnoreFileValue(entry.Name);
+            menu.Items.Add(hide);
+            return;
+        }
+        if (entry == null || FolderRoles.IsRatingFolder(entry.Name))
         {
             e.Handled = true;
             return;
@@ -86,7 +101,11 @@ public partial class MainWindow : Window
         menu.Items.Add(new Separator());
         foreach (var role in new[] { FolderRole.Artist, FolderRole.Genre, FolderRole.Group, FolderRole.Tag, FolderRole.Ignore, FolderRole.Auto })
         {
-            var item = new MenuItem { Header = Capitalize(MainViewModel.RoleName(role)) };
+            var item = new MenuItem
+            {
+                Header = Capitalize(MainViewModel.RoleName(role)),
+                IsChecked = _vm.RoleOf(entry.Name) == role, // shows the folder's current meaning
+            };
             item.Click += (_, _) => _vm.SetRole(entry.Name, role);
             menu.Items.Add(item);
         }
@@ -101,17 +120,24 @@ public partial class MainWindow : Window
     private void SwapItems()
     {
         var keep = _vm.Edit.Items.Take(2000).ToList();
+        // Replacing the list jumps to the top; remember where the user was and go back there.
+        var view = _vm.IsGridView ? (Control)ItemsGrid : ItemsList;
+        var scroller = FindChild<ScrollViewer>(view);
+        var offset = scroller?.VerticalOffset ?? 0;
         _swapping = true;
         try
         {
             ItemsGrid.ItemsSource = _vm.IsGridView ? _vm.Items : null;
             ItemsList.ItemsSource = _vm.IsGridView ? null : _vm.Items;
+            if (scroller != null && offset > 0)
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,
+                    () => scroller.ScrollToVerticalOffset(offset));
             if (keep.Count == 0) return;
             var present = new HashSet<MediaItem>(_vm.Items);
             var still = keep.Where(present.Contains).ToList();
             if (_vm.IsGridView) { foreach (var m in still) ItemsGrid.SelectedItems.Add(m); }
             else { foreach (var m in still) ItemsList.SelectedItems.Add(m); }
-            if (still.Count > 0)
+            if (still.Count > 0 && !_vm.BackgroundRefresh && offset == 0)
             {
                 if (_vm.IsGridView) ItemsGrid.ScrollIntoView(still[0]); else ItemsList.ScrollIntoView(still[0]);
             }
@@ -149,6 +175,114 @@ public partial class MainWindow : Window
         };
         if (stars is { } s && Keyboard.Modifiers == ModifierKeys.None) { _vm.Rate(s); e.Handled = true; }
         else if (e.Key == Key.Enter) { _vm.Play(_vm.Edit.First); e.Handled = true; }
+        else if (e.Key == Key.F2) { Rename(); e.Handled = true; }
+        else if (e.Key == Key.Delete) { ConfirmDelete(); e.Handled = true; }
+    }
+
+    // ---------- list view column sorting ----------
+    private void ItemsList_Sorting(object sender, DataGridSortingEventArgs e)
+    {
+        e.Handled = true; // we sort the whole library ourselves, not just the visible rows
+        var option = _vm.SortOptions.FirstOrDefault(o => o.Title == e.Column.SortMemberPath);
+        if (option == null) return;
+        if (_vm.Sort == option) _vm.SortDescending = !_vm.SortDescending;
+        else { _vm.SortDescending = false; _vm.Sort = option; }
+        ShowSortArrow();
+    }
+
+    /// <summary>Puts the ▲/▼ arrow on the column that matches the current sort.</summary>
+    private void ShowSortArrow()
+    {
+        foreach (var c in ItemsList.Columns)
+            c.SortDirection = c.SortMemberPath == _vm.Sort.Title
+                ? (_vm.SortDescending ? System.ComponentModel.ListSortDirection.Descending : System.ComponentModel.ListSortDirection.Ascending)
+                : null;
+    }
+
+    // ---------- right-click menu ----------
+    private void Items_RightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // Right-clicking an unselected item selects it (like Explorer); a selected one keeps the multi-selection.
+        var container = (FrameworkElement?)FindParent<ListBoxItem>(e.OriginalSource as DependencyObject)
+                        ?? FindParent<DataGridRow>(e.OriginalSource as DependencyObject);
+        if (container?.DataContext is not MediaItem m) return;
+        if (sender is ListBox lb && !lb.SelectedItems.Contains(m)) { lb.SelectedItems.Clear(); lb.SelectedItems.Add(m); }
+        else if (sender is DataGrid dg && !dg.SelectedItems.Contains(m)) { dg.SelectedItems.Clear(); dg.SelectedItems.Add(m); }
+        container.Focus();
+    }
+
+    private void Items_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (sender is not FrameworkElement { ContextMenu: { } menu }) return;
+        menu.Items.Clear();
+        var items = _vm.Edit.Items;
+        if (items.Count == 0) { e.Handled = true; return; }
+        bool single = items.Count == 1;
+
+        MenuItem Item(string header, Action run, string? key = null, bool enabled = true)
+        {
+            var mi = new MenuItem { Header = header, InputGestureText = key ?? "", IsEnabled = enabled };
+            mi.Click += (_, _) => run();
+            menu.Items.Add(mi);
+            return mi;
+        }
+
+        Item(single ? "▶ Oynat" : $"▶ {items.Count} videoyu oynat", () => _vm.Play(_vm.Edit.First), "Enter");
+        Item("Klasörde göster", () => _vm.ShowInFolderCommand.Execute(null), enabled: single);
+        menu.Items.Add(new Separator());
+
+        var rate = new MenuItem { Header = "Puan ver" };
+        for (int i = 5; i >= 0; i--)
+        {
+            int s = i;
+            var mi = new MenuItem
+            {
+                Header = s == 0 ? "Puanı kaldır" : new string('★', s) + new string('☆', 5 - s),
+                InputGestureText = s.ToString(),
+            };
+            mi.Click += (_, _) => _vm.Rate(s);
+            rate.Items.Add(mi);
+        }
+        menu.Items.Add(rate);
+        Item("Yeniden adlandır…", Rename, "F2", single);
+        menu.Items.Add(new Separator());
+        Item("Dosya yolunu kopyala", () => Clipboard.SetText(string.Join(Environment.NewLine, items.Select(m => m.Path))));
+        Item("Windows özellikleri", () => Services.FileOps.ShowWindowsProperties(items[0].Path), enabled: single);
+        menu.Items.Add(new Separator());
+        Item(single ? "Sil…" : $"{items.Count} videoyu sil…", ConfirmDelete, "Del");
+    }
+
+    private void ConfirmDelete()
+    {
+        var items = _vm.Edit.Items.ToList();
+        if (items.Count == 0) return;
+        var links = _vm.ShortcutsFor(items).Count;
+        var what = items.Count == 1 ? $"\"{items[0].FileName}\"" : $"{items.Count:N0} video";
+        var text = $"{what} Geri Dönüşüm Kutusu'na taşınsın mı?" +
+                   (links > 0 ? $"\n\nBu videoyu gösteren {links:N0} kısayol da taşınacak." : "") +
+                   "\n\nGeri Dönüşüm Kutusu'ndan geri yükleyebilirsiniz; puan ve etiketleri uygulamada saklanır.";
+        if (MessageBox.Show(this, text, "Sil", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
+        _ = _vm.DeleteAsync(items, new System.Windows.Interop.WindowInteropHelper(this).Handle);
+    }
+
+    private void Rename_Click(object sender, RoutedEventArgs e) => Rename();
+
+    private void Rename()
+    {
+        if (_vm.Edit.Items.Count != 1) return;
+        new RenameWindow(_vm, _vm.Edit.Items[0]) { Owner = this }.ShowDialog();
+    }
+
+    private static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var c = VisualTreeHelper.GetChild(parent, i);
+            if (c is T t) return t;
+            if (FindChild<T>(c) is { } found) return found;
+        }
+        return null;
     }
 
     private static T? FindParent<T>(DependencyObject? d) where T : DependencyObject

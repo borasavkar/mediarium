@@ -2,7 +2,14 @@ using Mediarium.Models;
 
 namespace Mediarium.Services;
 
-public sealed record ScanResult(int Total, int Added, int Changed, int Missing, int Relinked, int Shortcuts);
+public sealed record ScanResult(int Total, int Added, int Changed, int Missing, int Relinked, int Shortcuts,
+    IReadOnlyList<(string Lnk, string Target)> Links, IReadOnlyList<MediaItem> Dirty)
+{
+    /// <summary>True when the scan changed nothing that the user would see.</summary>
+    public bool NothingChanged => Dirty.Count == 0;
+    /// <summary>Videos that were missing (deleted, moved away) and are back at the same place.</summary>
+    public int Restored { get; init; }
+}
 
 /// <summary>
 /// Walks the library folder. It only reads: no file is ever moved, renamed or written here.
@@ -40,10 +47,12 @@ public static class LibraryScanner
         // Shortcut folder -> target file. A shortcut in folder X means "this video also belongs to X".
         progress?.Report($"{links.Count:N0} kısayol okunuyor…");
         var linkDirs = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var linkList = new List<(string, string)>();
         foreach (var lnk in links)
         {
             var target = ShortcutReader.GetTarget(lnk);
             if (target == null) continue;
+            linkList.Add((lnk, target));
             if (!linkDirs.TryGetValue(target, out var l)) linkDirs[target] = l = new List<string>();
             l.Add(Path.GetDirectoryName(lnk)!);
         }
@@ -52,27 +61,41 @@ public static class LibraryScanner
         var missingByKey = library.Where(m => m.Missing || !File.Exists(m.Path))
             .GroupBy(m => (m.FileName.ToLowerInvariant(), m.Size))
             .ToDictionary(g => g.Key, g => g.First());
+        // Renamed in Explorer: name differs but size and modified time stay the same.
+        var missingBySizeTime = library.Where(m => m.Missing || !File.Exists(m.Path))
+            .GroupBy(m => (m.Size, m.Modified))
+            .Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.First());
         var found = new HashSet<MediaItem>();
-        int added = 0, changed = 0, relinked = 0, shortcutHits = 0;
+        var dirty = new List<MediaItem>();
+        int added = 0, changed = 0, relinked = 0, shortcutHits = 0, restored = 0;
 
         progress?.Report($"{media.Count:N0} dosya işleniyor…");
         foreach (var fi in media)
         {
             ct.ThrowIfCancellationRequested();
             var mtime = fi.LastWriteTimeUtc;
+            string? before = null;
             if (byPath.TryGetValue(fi.FullName, out var item))
             {
+                before = Signature(item);
+                if (item.Missing) restored++;
                 if (item.Size != fi.Length || item.Modified != mtime)
                 {
                     item.Size = fi.Length; item.Modified = mtime; item.ThumbState = 0; item.Duration = 0;
+                    item.TagsRead = false; // the file changed: read its own tags again
                     changed++;
                 }
             }
-            else if (missingByKey.Remove((fi.Name.ToLowerInvariant(), fi.Length), out var moved))
+            else if (missingByKey.Remove((fi.Name.ToLowerInvariant(), fi.Length), out var moved)
+                     || (missingBySizeTime.Remove((fi.Length, mtime), out moved) && !found.Contains(moved)))
             {
+                missingByKey.Remove((moved.FileName.ToLowerInvariant(), moved.Size));
+                missingBySizeTime.Remove((moved.Size, moved.Modified));
                 // Same name and size reappeared elsewhere: treat as moved, keep the user's data.
                 byPath.Remove(moved.Path);
                 item = moved;
+                before = Signature(item);
                 item.Path = fi.FullName;
                 byPath[item.Path] = item;
                 relinked++;
@@ -109,18 +132,24 @@ public static class LibraryScanner
             }
             FolderRoles.Apply(item, roles);
             found.Add(item);
+            if (before == null || before != Signature(item)) dirty.Add(item);
         }
 
         int missing = 0;
         foreach (var m in library)
             if (!found.Contains(m) && m.Path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
             {
-                if (!m.Missing) missing++;
+                if (!m.Missing) { missing++; dirty.Add(m); }
                 m.Missing = true;
             }
 
-        return new ScanResult(media.Count, added, changed, missing, relinked, shortcutHits);
+        return new ScanResult(media.Count, added, changed, missing, relinked, shortcutHits, linkList, dirty) { Restored = restored };
     }
+
+    /// <summary>Everything the scan can change about an item, as one string.</summary>
+    private static string Signature(MediaItem m) =>
+        string.Join("|", m.Path, m.Size, m.Modified.Ticks, m.Missing, m.FileName, m.RelativeDir,
+            string.Join("/", m.Segments.Select(s => $"{s.Name}:{s.Depth}:{s.ViaShortcut}")));
 
     private static void AddSegments(MediaItem item, string relDir, bool viaShortcut)
     {

@@ -2,7 +2,9 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Ayarlar" Icon="/Mediarium.ico" Width="620" SizeToContent="Height" ResizeMode="NoResize"
+        MaxHeight="{x:Static SystemParameters.MaximizedPrimaryScreenHeight}"
         WindowStartupLocation="CenterOwner" Background="{StaticResource Panel}" FontFamily="Segoe UI" FontSize="13">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="18">
         <TextBlock Text="Video oynatıcı" FontWeight="SemiBold"/>
         <TextBlock Text="Boş bırakılırsa Windows'un o dosya türü için varsayılan programı kullanılır."
@@ -19,11 +21,33 @@
             <Button Content="FFmpeg klasörünü seç…" Click="BrowseFfmpeg_Click"/>
         </StackPanel>
 
+        <TextBlock Text="Klasörü izle" FontWeight="SemiBold" Margin="0,18,0,0"/>
+        <CheckBox IsChecked="{Binding WatchFolder}" Margin="0,6,0,0" Foreground="{StaticResource Text}">
+            <TextBlock Text="Klasöre eklenen, silinen ya da adı değişen videoları kendiliğinden listeye yansıt" TextWrapping="Wrap"/>
+        </CheckBox>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"
+                   Text="Uygulama açıkken çalışır; değişiklikten birkaç saniye sonra liste güncellenir. Uygulama açılırken de kapalıyken yapılan değişiklikleri kontrol eder."/>
+
+        <TextBlock Text="Dosya bilgileri" FontWeight="SemiBold" Margin="0,18,0,0"/>
+        <CheckBox IsChecked="{Binding WriteToFiles}" Margin="0,6,0,0" Foreground="{StaticResource Text}">
+            <TextBlock Text="Puan, sanatçı, tür, grup, etiket ve başlığı dosyanın Windows özelliklerine de yaz (Özellikler &gt; Ayrıntılar)" TextWrapping="Wrap"/>
+        </CheckBox>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"
+                   Text="MP4, M4V, MOV ve WMV dosyalarına Windows'un kendi yöntemiyle yazılır; Gezgin'de Özellikler &gt; Ayrıntılar'da görünür (grup &quot;Yayımcı&quot;, tür &quot;Tarz&quot; olarak). MKV dosyalarına MKVToolNix ile, dosyanın kendi etiket alanına yazılır; bu alanı okuyan programlar görür, Windows Gezgini ise genelde göstermez. Dosyalarda önceden olan bilgiler (başlık hariç) tarama sırasında okunur."/>
+
+        <TextBlock Text="{Binding MkvStatus}" Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"/>
+
+        <TextBlock Text="Dosyalardan gelen bilgilerde gösterilmeyen değerler" FontWeight="SemiBold" Margin="0,18,0,0"/>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"
+                   Text="Her satıra bir değer. Dönüştürücü program adları gibi anlamsız değerler zaten kendiliğinden atlanır. Listeye sol paneldeki bir değere sağ tıklayarak da ekleyebilirsiniz."/>
+        <TextBox x:Name="IgnoredBox" AcceptsReturn="True" Height="70" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+
         <TextBlock Text="Veriler" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock x:Name="DataPath" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
-        <TextBlock Text="Sanatçı, puan ve etiketler bu veritabanında tutulur; video dosyalarınız değiştirilmez."
+        <TextBlock Text="Sanatçı, puan ve etiketler bu veritabanında tutulur. Video dosyalarına yalnızca yukarıdaki seçenek açıksa ve siz bir bilgiyi değiştirdiğinizde yazılır."
                    Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
 
         <Button Content="Kapat" HorizontalAlignment="Right" Margin="0,18,0,0" Style="{StaticResource AccentButton}" IsCancel="True" IsDefault="True"/>
     </StackPanel>
+    </ScrollViewer>
 </Window>
