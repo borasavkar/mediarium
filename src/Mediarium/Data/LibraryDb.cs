@@ -345,6 +345,8 @@ public sealed class LibraryDb : IDisposable
                 VALUES(NULLIF($id,0),$path,$rel,$fn,$ext,$kind,$size,$mtime,$added,$dur,$w,$h,$miss,$ts,$rating,$rf,$tr)
                 ON CONFLICT(id) DO UPDATE SET path=$path,rel_dir=$rel,file_name=$fn,ext=$ext,kind=$kind,size=$size,
                   mtime=$mtime,duration=$dur,width=$w,height=$h,missing=$miss,thumb_state=$ts,rating=$rating,rating_from=$rf,tags_read=$tr
+                ON CONFLICT(path) DO UPDATE SET rel_dir=$rel,file_name=$fn,ext=$ext,kind=$kind,size=$size,
+                  mtime=$mtime,missing=$miss
                 RETURNING id
                 """;
             var p = new Dictionary<string, SqliteParameter>();
@@ -372,7 +374,16 @@ public sealed class LibraryDb : IDisposable
                 p["$dur"].Value = m.Duration; p["$w"].Value = m.Width; p["$h"].Value = m.Height;
                 p["$miss"].Value = m.Missing ? 1 : 0; p["$ts"].Value = m.ThumbState;
                 p["$rating"].Value = m.Rating; p["$rf"].Value = (int)m.RatingFrom; p["$tr"].Value = m.TagsRead ? 1 : 0;
-                m.Id = Convert.ToInt64(up.ExecuteScalar());
+                try
+                {
+                    // A new item whose path is already stored (e.g. a scan racing a rename) takes over the existing row.
+                    m.Id = Convert.ToInt64(up.ExecuteScalar());
+                }
+                catch (SqliteException ex) when (ex.SqliteErrorCode == 19) // constraint: skip this one, keep the rest
+                {
+                    Mediarium.App.Log(new IOException($"Kayıt atlandı ({m.Path}): {ex.Message}"));
+                    continue;
+                }
 
                 dsId.Value = m.Id; delSeg.ExecuteNonQuery();
                 foreach (var s in m.Segments)

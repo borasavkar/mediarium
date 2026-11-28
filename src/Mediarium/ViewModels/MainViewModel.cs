@@ -170,6 +170,9 @@ public sealed class MainViewModel : Observable, IDisposable
         StartTagReading();
     }
 
+    /// <summary>Serialises folder scans with the app's own file operations (rename, delete, writing tags).</summary>
+    private readonly SemaphoreSlim _fileLock = new(1, 1);
+
     /// <summary>True while the item list is being refreshed by a background (automatic) scan.</summary>
     public bool BackgroundRefresh { get; private set; }
 
@@ -184,6 +187,8 @@ public sealed class MainViewModel : Observable, IDisposable
         IsBusy = true;
         var sw = Stopwatch.StartNew();
         ScanResult? result = null;
+        // Never scan while the app itself is renaming, deleting or writing a file (and vice versa).
+        await _fileLock.WaitAsync();
         try
         {
             var progress = new Progress<string>(s => { if (!auto) Status = s; });
@@ -197,7 +202,8 @@ public sealed class MainViewModel : Observable, IDisposable
                 _db.SaveShortcuts(r.Links);
                 return r;
             }, ct);
-            _all = snapshot;
+            // Safety net: if two items ended up on the same database row, keep the one the app already had.
+            _all = snapshot.GroupBy(m => m.Id).SelectMany(g => g.Key > 0 ? g.Take(1) : g).ToList();
             if (!auto || !result.NothingChanged)
             {
                 BackgroundRefresh = auto;
@@ -220,7 +226,7 @@ public sealed class MainViewModel : Observable, IDisposable
         }
         catch (OperationCanceledException) { if (!auto) Status = "Tarama durduruldu."; }
         catch (Exception ex) { App.Log(ex); Status = "Tarama hatası: " + ex.Message; }
-        finally { IsBusy = false; }
+        finally { IsBusy = false; _fileLock.Release(); }
         if (result is { NothingChanged: false } || !auto) StartThumbnails();
         StartTagReading();
         if (_scanPending) { _scanPending = false; Kick(); }
@@ -557,8 +563,14 @@ public sealed class MainViewModel : Observable, IDisposable
         if (!WriteToFiles || items.Count == 0) return;
         try
         {
-            var r = await FileOps.WriteTagsAsync(items, new Progress<string>(s => Status = s));
-            _db.SaveScanned(items.Where(m => FileOps.CanWriteTags(m.Path))); // new size/date, so a rescan doesn't see them as changed
+            FileOps.WriteResult r;
+            await _fileLock.WaitAsync();
+            try
+            {
+                r = await FileOps.WriteTagsAsync(items, new Progress<string>(s => Status = s));
+                _db.SaveScanned(items.Where(m => FileOps.CanWriteTags(m.Path))); // new size/date, so a rescan doesn't see them as changed
+            }
+            finally { _fileLock.Release(); }
             StartTagReading(); // read back what is now inside the files
             var parts = new List<string> { what };
             if (r.Written > 0) parts.Add($"{r.Written:N0} dosyaya yazıldı");
@@ -595,10 +607,17 @@ public sealed class MainViewModel : Observable, IDisposable
         Status = $"{items.Count:N0} video Geri Dönüşüm Kutusu'na taşınıyor…";
         try
         {
-            var gone = new HashSet<string>(await FileOps.RecycleAsync(paths, owner), StringComparer.OrdinalIgnoreCase);
-            var deleted = items.Where(m => gone.Contains(m.Path)).ToList();
-            foreach (var m in deleted) m.Missing = true;
-            _db.SaveScanned(deleted);
+            HashSet<string> gone;
+            List<MediaItem> deleted;
+            await _fileLock.WaitAsync();
+            try
+            {
+                gone = new HashSet<string>(await FileOps.RecycleAsync(paths, owner), StringComparer.OrdinalIgnoreCase);
+                deleted = items.Where(m => gone.Contains(m.Path)).ToList();
+                foreach (var m in deleted) m.Missing = true;
+                _db.SaveScanned(deleted);
+            }
+            finally { _fileLock.Release(); }
             _db.DeleteShortcutRows(links.Where(gone.Contains));
             Edit.Load(Array.Empty<MediaItem>());
             Refresh();
@@ -623,10 +642,16 @@ public sealed class MainViewModel : Observable, IDisposable
         {
             var oldPath = m.Path;
             var known = _db.HasShortcutIndex ? _db.ShortcutsTo(oldPath) : null;
-            var links = await FileOps.RenameAsync(m, newBaseName, LibraryRoot, known);
-            if (!string.Equals(oldPath, m.Path, StringComparison.Ordinal)) _db.RetargetShortcuts(oldPath, m.Path);
-            FolderRoles.Apply(m, _roles);
-            _db.SaveScanned(new[] { m });
+            int links;
+            await _fileLock.WaitAsync();
+            try
+            {
+                links = await FileOps.RenameAsync(m, newBaseName, LibraryRoot, known);
+                if (!string.Equals(oldPath, m.Path, StringComparison.Ordinal)) _db.RetargetShortcuts(oldPath, m.Path);
+                FolderRoles.Apply(m, _roles);
+                _db.SaveScanned(new[] { m });
+            }
+            finally { _fileLock.Release(); }
             m.Notify(nameof(MediaItem.FileName));
             m.Notify(nameof(MediaItem.Path));
             Refresh();
