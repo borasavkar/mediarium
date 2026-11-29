@@ -9,6 +9,13 @@ public partial class App : Application
 {
     public static string ErrorLog => Path.Combine(LibraryDb.AppDataDir, "error.log");
 
+    /// <summary>"0.3.0" (from the project's Version; the "+commit" build suffix is cut off).</summary>
+    public static string Version { get; } =
+        (System.Reflection.Assembly.GetExecutingAssembly()
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion ?? "")
+        .Split('+')[0];
+
     protected override void OnStartup(StartupEventArgs e)
     {
         DispatcherUnhandledException += (_, ex) =>

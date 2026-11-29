@@ -10,6 +10,7 @@ public sealed class FileTags
     public string[] Artists = Array.Empty<string>();
     public string[] Genres = Array.Empty<string>();
     public string? Group;
+    public string? Album;
     public string[] Tags = Array.Empty<string>();
     public int Rating; // 0..5 stars
 }
@@ -35,6 +36,7 @@ public static class FileTagWriter
     private static PropertyKey Keywords => new(FmtSummary, 5);     // System.Keywords       ("Etiketler")
     private static PropertyKey Artist => new(FmtMusic, 2);         // System.Music.Artist   ("Katkıda bulunan sanatçılar")
     private static PropertyKey Genre => new(FmtMusic, 11);         // System.Music.Genre    ("Tür")
+    private static PropertyKey AlbumTitle => new(FmtMusic, 4);     // System.Music.AlbumTitle ("Albüm")
     private static PropertyKey Rating => new(FmtMedia, 9);         // System.Rating         ("Derecelendirme")
     private static PropertyKey Publisher => new(FmtMedia, 30);     // System.Media.Publisher("Yayımcı")
 
@@ -54,6 +56,7 @@ public static class FileTagWriter
             // MP4 holds a single genre; Windows rejects the save if given several, so join them.
             SetVector(store, Genre, t.Genres.Length > 1 ? new[] { string.Join("; ", t.Genres) } : t.Genres);
             SetString(store, Publisher, t.Group);
+            SetString(store, AlbumTitle, t.Album);
             SetVector(store, Keywords, t.Tags);
             SetUInt(store, Rating, StarsToWindows(t.Rating));
             hr = store.Commit();
@@ -79,6 +82,7 @@ public static class FileTagWriter
                 Artists = GetVector(store, Artist),
                 Genres = GetVector(store, Genre),
                 Group = GetString(store, Publisher),
+                Album = GetString(store, AlbumTitle),
                 Tags = GetVector(store, Keywords),
             };
             var raw = GetUInt(store, Rating);

@@ -2,7 +2,7 @@
 
 # Mediarium
 
-Büyük video arşivleri için hızlı ve hafif bir Windows kütüphane uygulaması. Eski iTunes'taki gibi sanatçı, tür, grup, etiket ve puana göre gezinmeyi; küçük resimli ızgarayı ve tek tıkla kendi oynatıcınızda açmayı sağlar.
+Büyük video arşivleri için hızlı ve hafif bir Windows kütüphane uygulaması. Eski iTunes'taki gibi sanatçı, tür, grup, albüm, etiket ve puana göre gezinmeyi; küçük resimli ızgarayı ve tek tıkla kendi oynatıcınızda açmayı sağlar.
 
 *A fast, lightweight Windows library manager for large video collections: browse by artist, genre, group, tag and rating, with a thumbnail grid and one-click playback in your own player.*
 
@@ -19,15 +19,15 @@ Büyük video arşivleri için hızlı ve hafif bir Windows kütüphane uygulama
   - Klasör adları sanatçı, tür, grup ya da etiket olur.
   - Dosya adındaki `(4stars)` gibi ifadeler ve `(5stars)` gibi puan klasörleri puana dönüşür.
   - Windows kısayolları (`.lnk`) videonun ek klasörleri sayılır.
-  - Dosyaların içinde önceden olan sanatçı, tür, etiket, yayımcı ve puan bilgileri okunur. Dönüştürücü program adları gibi anlamsız değerler atlanır; istemediğiniz bir değeri listede sağ tıklayarak gizleyebilirsiniz. Dosyadaki başlık kullanılmaz.
-- **Klasörlerin anlamını siz belirlersiniz:** Klasör listesinde sağ tıklayıp "Sanatçı / Tür / Grup / Etiket / Yok say" seçeneklerinden birini seçersiniz.
+  - Dosyaların içinde önceden olan sanatçı, tür, albüm, etiket, yayımcı ve puan bilgileri okunur. Dönüştürücü program adları gibi anlamsız değerler atlanır; istemediğiniz bir değeri listede sağ tıklayarak gizleyebilirsiniz. Dosyadaki başlık kullanılmaz.
+- **Klasörlerin anlamını siz belirlersiniz:** Klasör listesinde sağ tıklayıp "Sanatçı / Tür / Grup / Albüm / Etiket / Yok say" seçeneklerinden birini seçersiniz.
 - **iTunes tarzı gezinme ve puanlama:**
   - Listelerde Ctrl ile birden fazla değer seçilebilir; sayılar diğer filtrelere göre güncellenir.
   - Puan sütununda silik yıldızlar görünür; fareyle üzerine gelince vereceğiniz puan yanar, tıklayınca kaydedilir. 1–5 ve 0 tuşları da çalışır.
   - Liste görünümünde sütun başlığına tıklayarak sıralama.
 - **Küçük resimler:** FFmpeg ile arka planda üretilir. Ekranda görünen videolar öne alınır.
 - **Düzenleme ve dosya bilgileri:**
-  - Tek ya da çok sayıda videonun başlığını, sanatçısını, türünü, grubunu ve etiketlerini değiştirebilirsiniz.
+  - Tek ya da çok sayıda videonun başlığını, sanatçısını, türünü, grubunu, albümünü ve etiketlerini değiştirebilirsiniz.
   - Değişiklikler dosyaya da yazılır (Ayarlar'dan kapatılabilir): MP4, M4V, MOV ve WMV'de Windows'un kendi yöntemiyle (Gezgin'de Özellikler > Ayrıntılar'da görünür), MKV'de [MKVToolNix](https://mkvtoolnix.download/) kuruluysa dosyanın kendi etiket alanına. MKV'ye yazdıktan sonra sonuç dosyadan yeniden okunup doğrulanır.
 - **Dosya işlemleri (sağ tık menüsü):** Oynat, klasörde göster, yeniden adlandır (o videoyu gösteren kısayollar da güncellenir), Windows özellikleri, sil. Silinen videolar **Geri Dönüşüm Kutusu'na** taşınır; puan ve etiketleri uygulamada saklanır, geri yüklenince geri gelir.
 - **Klasör izleme:** Uygulama açıkken klasöre eklenen, silinen ya da adı değişen videolar birkaç saniye içinde listeye yansır. Gezgin'de adı değişen video tanınır ve bilgilerini korur.

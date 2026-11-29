@@ -17,6 +17,7 @@ public partial class MainWindow : Window
     {
         FocusSearchCommand = new RelayCommand(() => { SearchBox.Focus(); SearchBox.SelectAll(); });
         InitializeComponent();
+        Title = $"Mediarium {App.Version}";
         DataContext = _vm;
         // Stars clicked in the list/grid rate that video; the details panel's stars rate the whole selection.
         AddHandler(StarRating.RateRequestedEvent, new EventHandler<RateRequestedEventArgs>((_, e) =>
@@ -99,7 +100,7 @@ public partial class MainWindow : Window
         }
         menu.Items.Add(new MenuItem { Header = $"\"{entry.Name}\" klasörü ne anlama geliyor?", IsEnabled = false });
         menu.Items.Add(new Separator());
-        foreach (var role in new[] { FolderRole.Artist, FolderRole.Genre, FolderRole.Group, FolderRole.Tag, FolderRole.Ignore, FolderRole.Auto })
+        foreach (var role in new[] { FolderRole.Artist, FolderRole.Genre, FolderRole.Group, FolderRole.Album, FolderRole.Tag, FolderRole.Ignore, FolderRole.Auto })
         {
             var item = new MenuItem
             {

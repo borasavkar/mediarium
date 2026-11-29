@@ -16,7 +16,8 @@ public static class Fields
     public const string Genre = "genre";
     public const string Group = "group";
     public const string Tag = "tag";
-    public static readonly string[] All = { Artist, Genre, Group, Tag };
+    public const string Album = "album";
+    public static readonly string[] All = { Artist, Genre, Group, Album, Tag };
 }
 
 /// <summary>A folder (or shortcut folder) the media item sits in, one entry per path segment.</summary>
@@ -115,6 +116,7 @@ public sealed class MediaItem : INotifyPropertyChanged
     public string Genres => string.Join(", ", Get(Fields.Genre));
     public string Groups => string.Join(", ", Get(Fields.Group));
     public string Tags => string.Join(", ", Get(Fields.Tag));
+    public string Albums => string.Join(", ", Get(Fields.Album));
 
     public string DurationText => Duration <= 0 ? "" :
         TimeSpan.FromSeconds(Duration) is var t && t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
@@ -129,9 +131,9 @@ public sealed class MediaItem : INotifyPropertyChanged
     public void RefreshComputed()
     {
         RebuildMerged();
-        SearchText = string.Join(' ', Title, FileName, RelativeDir, Artists, Genres, Groups, Tags).ToLowerInvariant();
+        SearchText = string.Join(' ', Title, FileName, RelativeDir, Artists, Genres, Groups, Albums, Tags).ToLowerInvariant();
         Notify(nameof(Title)); Notify(nameof(Artists)); Notify(nameof(Genres));
-        Notify(nameof(Groups)); Notify(nameof(Tags));
+        Notify(nameof(Groups)); Notify(nameof(Tags)); Notify(nameof(Albums));
     }
 
     private BitmapSource? _thumb;

@@ -16,6 +16,7 @@ public partial class SettingsWindow : Window
         _vm = vm;
         DataContext = vm;
         DataPath.Text = LibraryDb.AppDataDir;
+        VersionText.Text = $"Mediarium {App.Version} · github.com/borasavkar/mediarium";
         IgnoredBox.Text = _ignoredAtStart = vm.IgnoredValuesText;
         // The list is applied when the window closes (not on every key press).
         Closing += (_, _) =>

@@ -32,6 +32,7 @@ public static class FileTagReader
             Put(m, Fields.Genre, t.Genres, folders);
             Put(m, Fields.Group, string.IsNullOrWhiteSpace(t.Group) ? Array.Empty<string>() : t.Group!.Split(';'), folders);
             Put(m, Fields.Tag, t.Tags, folders);
+            Put(m, Fields.Album, string.IsNullOrWhiteSpace(t.Album) ? Array.Empty<string>() : t.Album!.Split(';'), folders);
             m.FileRating = Math.Clamp(t.Rating, 0, 5);
         }
         m.TagsRead = true;
@@ -90,6 +91,7 @@ public static class FileTagReader
                 case "genre": genres.AddRange(SplitMulti(val)); break;
                 case "keywords": keywords.AddRange(val.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); break;
                 case "publisher": t.Group = val; break;
+                case "album": t.Album = val; break;
                 case "rating":
                     if (double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out var r))
                         t.Rating = (int)Math.Round(r <= 5 ? r : r <= 10 ? r / 2 : r / 20); // 0-5, 0-10 or 0-100 scales

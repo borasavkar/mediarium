@@ -12,6 +12,16 @@
         <BooleanToVisibilityConverter x:Key="BoolVis"/>
         <local:InverseBoolToVisibilityConverter x:Key="InverseBoolVis"/>
         <ContextMenu x:Key="ItemMenu" x:Shared="False"/>
+        <!-- List cells: long text ends with "…" instead of being cut mid-letter. -->
+        <Style x:Key="CellText" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            <Style.Triggers>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="ToolTip" Value="{x:Null}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding FocusSearchCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
@@ -119,7 +129,7 @@
                             ToolTip="Bütün filtreleri kaldır"/>
                 </Grid>
                 <TextBlock DockPanel.Dock="Bottom" Margin="10,4,10,8" TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource Muted}"
-                           Text="Tıkla: seç · Ctrl+tıkla: birden fazla seç. Klasör listesinde sağ tık ile klasörün anlamını (sanatçı, tür, grup, etiket) belirleyin."/>
+                           Text="Tıkla: seç · Ctrl+tıkla: birden fazla seç. Klasör listesinde sağ tık ile klasörün anlamını (sanatçı, tür, grup, albüm, etiket) belirleyin."/>
                 <ListBox x:Name="BrowseList" ItemsSource="{Binding CurrentDimension.Visible}" Background="Transparent" BorderThickness="0"
                          ItemContainerStyle="{StaticResource PlainItem}" Margin="4,0"
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -248,11 +258,12 @@
                     </Style>
                 </DataGrid.Resources>
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Başlık" SortMemberPath="Başlık" Binding="{Binding Title}" Width="3*"/>
-                    <DataGridTextColumn Header="Sanatçı" SortMemberPath="Sanatçı" Binding="{Binding Artists}" Width="1.5*"/>
-                    <DataGridTextColumn Header="Tür" SortMemberPath="Tür" Binding="{Binding Genres}" Width="*"/>
-                    <DataGridTextColumn Header="Grup" SortMemberPath="Grup" Binding="{Binding Groups}" Width="*"/>
-                    <DataGridTextColumn Header="Etiket" SortMemberPath="Etiket" Binding="{Binding Tags}" Width="*"/>
+                    <DataGridTextColumn Header="Başlık" SortMemberPath="Başlık" Binding="{Binding Title}" Width="3*" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Sanatçı" SortMemberPath="Sanatçı" Binding="{Binding Artists}" Width="1.5*" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Tür" SortMemberPath="Tür" Binding="{Binding Genres}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Grup" SortMemberPath="Grup" Binding="{Binding Groups}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Albüm" SortMemberPath="Albüm" Binding="{Binding Albums}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Etiket" SortMemberPath="Etiket" Binding="{Binding Tags}" Width="*" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTemplateColumn Header="Puan" SortMemberPath="Puan" Width="90">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
@@ -260,11 +271,11 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="Süre" SortMemberPath="Süre" Binding="{Binding DurationText}" Width="60"/>
-                    <DataGridTextColumn Header="Çözünürlük" SortMemberPath="Çözünürlük" Binding="{Binding ResolutionText}" Width="85"/>
-                    <DataGridTextColumn Header="Boyut" SortMemberPath="Boyut" Binding="{Binding SizeText}" Width="75"/>
-                    <DataGridTextColumn Header="Uzantı" Binding="{Binding Extension}" Width="55" SortMemberPath="Dosya türü"/>
-                    <DataGridTextColumn Header="Klasör" SortMemberPath="Klasör" Binding="{Binding RelativeDir}" Width="1.5*"/>
+                    <DataGridTextColumn Header="Süre" SortMemberPath="Süre" Binding="{Binding DurationText}" Width="60" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Çözünürlük" SortMemberPath="Çözünürlük" Binding="{Binding ResolutionText}" Width="85" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Boyut" SortMemberPath="Boyut" Binding="{Binding SizeText}" Width="75" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Uzantı" Binding="{Binding Extension}" Width="55" SortMemberPath="Dosya türü" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Klasör" SortMemberPath="Klasör" Binding="{Binding RelativeDir}" Width="1.5*" ElementStyle="{StaticResource CellText}"/>
                 </DataGrid.Columns>
             </DataGrid>
 
@@ -295,6 +306,8 @@
                         <TextBox Text="{Binding Genre, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
                         <TextBlock Text="Grup" Foreground="{StaticResource Muted}" FontSize="11"/>
                         <TextBox Text="{Binding Group, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <TextBlock Text="Albüm" Foreground="{StaticResource Muted}" FontSize="11"/>
+                        <TextBox Text="{Binding Album, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
                         <TextBlock Text="Etiketler" Foreground="{StaticResource Muted}" FontSize="11"/>
                         <TextBox Text="{Binding Tags, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,4"/>
                         <TextBlock Text="Birden fazla değeri noktalı virgülle ayırın: Ad 1; Ad 2" Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>

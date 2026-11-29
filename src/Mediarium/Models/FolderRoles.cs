@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Mediarium.Models;
 
 /// <summary>What a folder name means for the videos inside it.</summary>
-public enum FolderRole { Auto = 0, Artist = 1, Genre = 2, Group = 3, Tag = 4, Ignore = 5 }
+public enum FolderRole { Auto = 0, Artist = 1, Genre = 2, Group = 3, Tag = 4, Ignore = 5, Album = 6 }
 
 public static partial class FolderRoles
 {
@@ -34,6 +34,7 @@ public static partial class FolderRoles
         FolderRole.Genre => Fields.Genre,
         FolderRole.Group => Fields.Group,
         FolderRole.Tag => Fields.Tag,
+        FolderRole.Album => Fields.Album,
         _ => null,
     };
 

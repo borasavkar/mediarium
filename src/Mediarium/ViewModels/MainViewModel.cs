@@ -37,6 +37,7 @@ public sealed class MainViewModel : Observable, IDisposable
             new(Fields.Artist, "Sanatçı"),
             new(Fields.Genre, "Tür"),
             new(Fields.Group, "Grup"),
+            new(Fields.Album, "Albüm"),
             new(Fields.Tag, "Etiket"),
             new(BrowseDimension.FolderKey, "Klasör"),
         };
@@ -58,6 +59,7 @@ public sealed class MainViewModel : Observable, IDisposable
             new("Oynatma sayısı", (s, d) => By(s, !d, m => m.PlayCount)),
             new("Tür", (s, d) => (d ? s.OrderByDescending(m => m.Genres, cmp) : s.OrderBy(m => m.Genres, cmp)).ThenBy(m => m.Title, cmp)),
             new("Grup", (s, d) => (d ? s.OrderByDescending(m => m.Groups, cmp) : s.OrderBy(m => m.Groups, cmp)).ThenBy(m => m.Title, cmp)),
+            new("Albüm", (s, d) => (d ? s.OrderByDescending(m => m.Albums, cmp) : s.OrderBy(m => m.Albums, cmp)).ThenBy(m => m.Title, cmp)),
             new("Etiket", (s, d) => (d ? s.OrderByDescending(m => m.Tags, cmp) : s.OrderBy(m => m.Tags, cmp)).ThenBy(m => m.Title, cmp)),
             new("Çözünürlük", (s, d) => By(s, !d, m => m.Height).ThenBy(m => m.Title, cmp)),
             new("Dosya türü", (s, d) => (d ? s.OrderByDescending(m => m.Extension) : s.OrderBy(m => m.Extension)).ThenBy(m => m.Title, cmp)),
@@ -471,7 +473,7 @@ public sealed class MainViewModel : Observable, IDisposable
     public static string RoleName(FolderRole r) => r switch
     {
         FolderRole.Artist => "sanatçı", FolderRole.Genre => "tür", FolderRole.Group => "grup",
-        FolderRole.Tag => "etiket", FolderRole.Ignore => "yok sayılır", _ => "otomatik",
+        FolderRole.Tag => "etiket", FolderRole.Album => "albüm", FolderRole.Ignore => "yok sayılır", _ => "otomatik",
     };
 
     public void ToggleEntry(BrowseDimension d, BrowseEntry e, bool additive)

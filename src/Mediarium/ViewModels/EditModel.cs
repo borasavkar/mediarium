@@ -23,11 +23,12 @@ public sealed class EditModel : Observable
         var n => $"{n:N0} öğe seçili",
     };
 
-    private string _title = "", _artist = "", _genre = "", _group = "", _tags = "";
+    private string _title = "", _artist = "", _genre = "", _group = "", _album = "", _tags = "";
     public string Title { get => _title; set => Set(ref _title, value); }
     public string Artist { get => _artist; set => Set(ref _artist, value); }
     public string Genre { get => _genre; set => Set(ref _genre, value); }
     public string Group { get => _group; set => Set(ref _group, value); }
+    public string Album { get => _album; set => Set(ref _album, value); }
     public string Tags { get => _tags; set => Set(ref _tags, value); }
 
     public void Load(IEnumerable<MediaItem> items)
@@ -38,17 +39,18 @@ public sealed class EditModel : Observable
         _artist = Common(m => Join(m.Get(Fields.Artist)));
         _genre = Common(m => Join(m.Get(Fields.Genre)));
         _group = Common(m => Join(m.Get(Fields.Group)));
+        _album = Common(m => Join(m.Get(Fields.Album)));
         _tags = Common(m => Join(m.Get(Fields.Tag)));
         _original["title"] = _title; _original[Fields.Artist] = _artist; _original[Fields.Genre] = _genre;
-        _original[Fields.Group] = _group; _original[Fields.Tag] = _tags;
-        foreach (var n in new[] { nameof(Title), nameof(Artist), nameof(Genre), nameof(Group), nameof(Tags),
+        _original[Fields.Group] = _group; _original[Fields.Album] = _album; _original[Fields.Tag] = _tags;
+        foreach (var n in new[] { nameof(Title), nameof(Artist), nameof(Genre), nameof(Group), nameof(Album), nameof(Tags),
                      nameof(HasItems), nameof(IsSingle), nameof(First), nameof(Caption) })
             Notify(n);
     }
 
     public bool IsDirty =>
         _original.Count > 0 && (_title != _original["title"] || _artist != _original[Fields.Artist] ||
-        _genre != _original[Fields.Genre] || _group != _original[Fields.Group] || _tags != _original[Fields.Tag]);
+        _genre != _original[Fields.Genre] || _group != _original[Fields.Group] || _album != _original[Fields.Album] || _tags != _original[Fields.Tag]);
 
     /// <summary>Writes changed fields into the items. Returns true if anything changed.</summary>
     public bool Apply()
@@ -61,6 +63,7 @@ public sealed class EditModel : Observable
             ApplyField(m, Fields.Artist, _artist);
             ApplyField(m, Fields.Genre, _genre);
             ApplyField(m, Fields.Group, _group);
+            ApplyField(m, Fields.Album, _album);
             ApplyField(m, Fields.Tag, _tags);
             m.RefreshComputed();
         }

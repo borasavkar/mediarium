@@ -6,12 +6,12 @@ namespace Mediarium.Services;
 
 /// <summary>
 /// Writes tags into MKV files with MKVToolNix (mkvextract + mkvpropedit). Only the file's
-/// global tags we manage are replaced (ARTIST, GENRE, KEYWORDS, PUBLISHER, RATING, TITLE);
+/// global tags we manage are replaced (ARTIST, GENRE, KEYWORDS, PUBLISHER, ALBUM, RATING, TITLE);
 /// any other tags already in the file are kept. The video and audio are not touched.
 /// </summary>
 public static class MkvTagWriter
 {
-    private static readonly string[] Managed = { "ARTIST", "GENRE", "KEYWORDS", "PUBLISHER", "RATING" };
+    private static readonly string[] Managed = { "ARTIST", "GENRE", "KEYWORDS", "PUBLISHER", "ALBUM", "RATING" };
 
     public static string? PropEdit => _propedit ??= ToolLocator.Find("mkvpropedit.exe");
     public static string? Extract => _extract ??= ToolLocator.Find("mkvextract.exe");
@@ -48,6 +48,7 @@ public static class MkvTagWriter
             if (t.Genres.Length > 0) Add("GENRE", string.Join("; ", t.Genres));
             if (t.Tags.Length > 0) Add("KEYWORDS", string.Join(", ", t.Tags));
             if (!string.IsNullOrWhiteSpace(t.Group)) Add("PUBLISHER", t.Group!);
+            if (!string.IsNullOrWhiteSpace(t.Album)) Add("ALBUM", t.Album!);
             if (t.Rating > 0) Add("RATING", t.Rating.ToString()); // Matroska: 0-5
 
             // Send mkvpropedit ONLY the global tag. With track tags in the same file it reads just the first

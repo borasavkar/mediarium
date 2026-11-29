@@ -44,6 +44,7 @@ public static class FileOps
         Artists = m.Get(Fields.Artist).ToArray(),
         Genres = m.Get(Fields.Genre).ToArray(),
         Group = m.Get(Fields.Group).Count > 0 ? string.Join("; ", m.Get(Fields.Group)) : "",
+        Album = m.Get(Fields.Album).Count > 0 ? string.Join("; ", m.Get(Fields.Album)) : "",
         Tags = m.Get(Fields.Tag).ToArray(),
         Rating = m.Rating,
     };

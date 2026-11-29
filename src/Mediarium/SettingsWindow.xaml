@@ -42,6 +42,9 @@
                    Text="Her satıra bir değer. Dönüştürücü program adları gibi anlamsız değerler zaten kendiliğinden atlanır. Listeye sol paneldeki bir değere sağ tıklayarak da ekleyebilirsiniz."/>
         <TextBox x:Name="IgnoredBox" AcceptsReturn="True" Height="70" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
 
+        <TextBlock Text="Sürüm" FontWeight="SemiBold" Margin="0,18,0,0"/>
+        <TextBlock x:Name="VersionText" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+
         <TextBlock Text="Veriler" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock x:Name="DataPath" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
         <TextBlock Text="Sanatçı, puan ve etiketler bu veritabanında tutulur. Video dosyalarına yalnızca yukarıdaki seçenek açıksa ve siz bir bilgiyi değiştirdiğinizde yazılır."
