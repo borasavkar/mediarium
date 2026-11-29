@@ -11,6 +11,9 @@ public sealed class FileTags
     public string[] Genres = Array.Empty<string>();
     public string? Group;
     public string? Album;
+    /// <summary>Photos only (read): EXIF date taken and camera.</summary>
+    public DateTime? Taken;
+    public string? Camera;
     public string[] Tags = Array.Empty<string>();
     public int Rating; // 0..5 stars
 }
@@ -26,7 +29,13 @@ public static class FileTagWriter
     public static readonly HashSet<string> WritableExt = new(StringComparer.OrdinalIgnoreCase)
         { ".mp4", ".m4v", ".mov", ".wmv", ".asf" };
 
-    public static bool CanWrite(string path) => WritableExt.Contains(Path.GetExtension(path));
+    /// <summary>Pictures whose tags Windows can write (EXIF/XMP). Tested: JPEG.</summary>
+    public static readonly HashSet<string> WritablePhotoExt = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".jpe", ".tif", ".tiff" };
+
+    public static bool IsPhoto(string path) => LibraryScanner.PhotoExt.Contains(Path.GetExtension(path));
+
+    public static bool CanWrite(string path) =>
+        WritableExt.Contains(Path.GetExtension(path)) || WritablePhotoExt.Contains(Path.GetExtension(path));
 
     // Property keys (propkey.h)
     private static readonly Guid FmtSummary = new("F29F85E0-4FF9-1068-AB91-08002B27B3D9");
@@ -39,6 +48,11 @@ public static class FileTagWriter
     private static PropertyKey AlbumTitle => new(FmtMusic, 4);     // System.Music.AlbumTitle ("Albüm")
     private static PropertyKey Rating => new(FmtMedia, 9);         // System.Rating         ("Derecelendirme")
     private static PropertyKey Publisher => new(FmtMedia, 30);     // System.Media.Publisher("Yayımcı")
+    private static readonly Guid FmtPhoto = new("14B81DA1-0135-4D31-96D9-6CBFC9671A99");
+    private static PropertyKey PeopleNames => new(new Guid("E8309B6E-084C-49B4-B1FC-90A80331B638"), 100); // System.Photo.PeopleNames ("Kişiler"), read-only for Windows: written by PhotoPeople
+    private static PropertyKey DateTaken => new(FmtPhoto, 36867);  // System.Photo.DateTaken ("Çekim tarihi")
+    private static PropertyKey CameraMaker => new(FmtPhoto, 271);  // System.Photo.CameraManufacturer
+    private static PropertyKey CameraModel => new(FmtPhoto, 272);  // System.Photo.CameraModel
 
     /// <summary>Windows stores stars as 1..99.</summary>
     public static uint StarsToWindows(int stars) => stars switch { 1 => 1, 2 => 25, 3 => 50, 4 => 75, 5 => 99, _ => 0 };
@@ -46,12 +60,31 @@ public static class FileTagWriter
     /// <summary>Writes the tags. Throws with a readable message if Windows refuses.</summary>
     public static void Write(string path, FileTags t)
     {
+        var photoPeople = false;
+        WriteWithWindows(path, t, ref photoPeople);
+        // People in a JPEG (three standards; skipped when already exactly there).
+        if (photoPeople && PhotoPeople.CanWrite(path)) PhotoPeople.Write(path, t.Artists);
+    }
+
+    private static void WriteWithWindows(string path, FileTags t, ref bool photoPeople)
+    {
         var iid = typeof(IPropertyStore).GUID;
         int hr = SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, GPS_READWRITE, ref iid, out var store);
         if (hr != 0) throw new IOException($"Dosya yazmak için açılamadı (0x{hr:X8}). Başka bir programda açık olabilir.");
         try
         {
             if (t.Title != null) SetString(store, Title, t.Title); // null = keep the file's own title
+            if (IsPhoto(path))
+            {
+                // Pictures: tags and rating through Windows; the people are written below (Windows' "People"
+                // field is read-only in its property system). Genre/group/album have no place in a picture.
+                SetVector(store, Keywords, t.Tags);
+                SetUInt(store, Rating, StarsToWindows(t.Rating));
+                hr = store.Commit();
+                if (hr != 0) throw new IOException($"Windows bilgileri dosyaya kaydedemedi (0x{hr:X8}).");
+                photoPeople = true;
+                return;
+            }
             SetVector(store, Artist, t.Artists);
             // MP4 holds a single genre; Windows rejects the save if given several, so join them.
             SetVector(store, Genre, t.Genres.Length > 1 ? new[] { string.Join("; ", t.Genres) } : t.Genres);
@@ -76,6 +109,26 @@ public static class FileTagWriter
         if (hr != 0) throw new IOException($"0x{hr:X8}");
         try
         {
+            if (IsPhoto(path))
+            {
+                var p = new FileTags
+                {
+                    Title = GetString(store, Title),
+                    Artists = GetVector(store, PeopleNames),   // the people in the picture ("Kişiler")
+                    Tags = GetVector(store, Keywords),
+                    Taken = GetFileTime(store, DateTaken),
+                    Camera = CameraText(GetString(store, CameraMaker), GetString(store, CameraModel)),
+                };
+                p.Rating = StarsFromWindows(GetUInt(store, Rating));
+                // Also people tagged in other programs (MWG regions, IPTC Person In Image).
+                try
+                {
+                    var extra = PhotoPeople.Read(path).All;
+                    p.Artists = p.Artists.Concat(extra).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                }
+                catch { /* not a format WIC reads metadata from */ }
+                return p;
+            }
             var r = new FileTags
             {
                 Title = GetString(store, Title),
@@ -85,8 +138,7 @@ public static class FileTagWriter
                 Album = GetString(store, AlbumTitle),
                 Tags = GetVector(store, Keywords),
             };
-            var raw = GetUInt(store, Rating);
-            r.Rating = raw == 0 ? 0 : raw < 13 ? 1 : raw < 38 ? 2 : raw < 63 ? 3 : raw < 88 ? 4 : 5;
+            r.Rating = StarsFromWindows(GetUInt(store, Rating));
             return r;
         }
         finally { Marshal.ReleaseComObject(store); }
@@ -143,6 +195,25 @@ public static class FileTagWriter
         finally { PropVariantClear(ref pv); }
     }
 
+    private static int StarsFromWindows(uint raw) => raw == 0 ? 0 : raw < 13 ? 1 : raw < 38 ? 2 : raw < 63 ? 3 : raw < 88 ? 4 : 5;
+
+    /// <summary>"Apple iPhone 13" rather than "Apple Apple iPhone 13".</summary>
+    private static string? CameraText(string? maker, string? model)
+    {
+        maker = maker?.Trim(); model = model?.Trim();
+        if (string.IsNullOrEmpty(model)) return string.IsNullOrEmpty(maker) ? null : maker;
+        if (string.IsNullOrEmpty(maker) || model.StartsWith(maker, StringComparison.OrdinalIgnoreCase)) return model;
+        return maker + " " + model;
+    }
+
+    private static DateTime? GetFileTime(IPropertyStore s, PropertyKey k)
+    {
+        if (s.GetValue(ref k, out var pv) != 0) return null;
+        try { return pv.vt == VT_FILETIME && pv.p != IntPtr.Zero ? DateTime.FromFileTimeUtc((long)pv.p) : null; }
+        catch { return null; }
+        finally { PropVariantClear(ref pv); }
+    }
+
     private static void Check(int hr)
     {
         if (hr != 0) Marshal.ThrowExceptionForHR(hr);
@@ -150,7 +221,7 @@ public static class FileTagWriter
 
     // ---------- interop ----------
     private const int GPS_DEFAULT = 0, GPS_READWRITE = 2;
-    private const ushort VT_UI4 = 19, VT_LPWSTR = 31, VT_VECTOR = 0x1000;
+    private const ushort VT_UI4 = 19, VT_LPWSTR = 31, VT_FILETIME = 64, VT_VECTOR = 0x1000;
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     private readonly struct PropertyKey

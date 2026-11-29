@@ -21,9 +21,11 @@ public static partial class FolderRoles
         StarsPattern().Match(name) is { Success: true } m && m.Length >= name.Trim().Length - 1;
 
     /// <summary>Role used when the user hasn't picked one.</summary>
-    public static FolderRole DefaultRole(string name, int depth)
+    public static FolderRole DefaultRole(string name, int depth, MediaKind kind = MediaKind.Video)
     {
         if (IsRatingFolder(name)) return FolderRole.Ignore; // handled as rating
+        // Photos: a top folder is usually an event or album ("Tatil 2024"), not a person.
+        if (depth == 1 && kind == MediaKind.Photo) return FolderRole.Album;
         if (depth == 1) return name.StartsWith('_') ? FolderRole.Group : FolderRole.Artist;
         return FolderRole.Tag;
     }
@@ -49,7 +51,7 @@ public static partial class FolderRoles
         {
             var r = FolderRole.Auto;
             roles.TryGetValue(seg.Name, out r);
-            if (r == FolderRole.Auto) r = DefaultRole(seg.Name, seg.Depth);
+            if (r == FolderRole.Auto) r = DefaultRole(seg.Name, seg.Depth, item.Kind);
             if (IsRatingFolder(seg.Name)) folderRating = Math.Max(folderRating, RatingFromName(seg.Name));
             var field = FieldFor(r);
             if (field == null) continue;

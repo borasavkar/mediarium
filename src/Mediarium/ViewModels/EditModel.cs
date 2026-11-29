@@ -31,9 +31,42 @@ public sealed class EditModel : Observable
     public string Album { get => _album; set => Set(ref _album, value); }
     public string Tags { get => _tags; set => Set(ref _tags, value); }
 
+    // ---------- big preview (photos) and cover picture (videos) ----------
+    private System.Windows.Media.Imaging.BitmapSource? _preview, _cover;
+    /// <summary>A sharper, larger picture of the selected photo (the grid thumbnail is small).</summary>
+    public System.Windows.Media.Imaging.BitmapSource? Preview { get => _preview; private set => Set(ref _preview, value); }
+    /// <summary>The cover picture (front.jpg…) of the selected video's folder, if there is one.</summary>
+    public System.Windows.Media.Imaging.BitmapSource? Cover { get => _cover; private set => Set(ref _cover, value); }
+    private int _loadId;
+
+    private void LoadPictures()
+    {
+        var id = ++_loadId;
+        Preview = null; Cover = null;
+        if (_items.Count != 1) return;
+        var m = _items[0];
+        var path = m.IsPhoto ? m.Path : m.CoverPath;
+        if (path == null) return;
+        var ui = System.Windows.Application.Current.Dispatcher;
+        Task.Run(() =>
+        {
+            try
+            {
+                var img = Mediarium.Services.PhotoImaging.Load(path, m.IsPhoto ? 1100 : 500);
+                ui.BeginInvoke(() =>
+                {
+                    if (id != _loadId) return; // selection changed meanwhile
+                    if (m.IsPhoto) Preview = img; else Cover = img;
+                });
+            }
+            catch { /* unreadable picture: keep the thumbnail */ }
+        });
+    }
+
     public void Load(IEnumerable<MediaItem> items)
     {
         _items = items.ToList();
+        LoadPictures();
         _original.Clear();
         _title = Common(m => m.Title);
         _artist = Common(m => Join(m.Get(Fields.Artist)));

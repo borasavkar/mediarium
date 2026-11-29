@@ -18,7 +18,7 @@ public static class FileTagReader
         FileTags? t = null;
         try
         {
-            if (FileTagWriter.CanWrite(m.Path)) t = FileTagWriter.Read(m.Path);          // MP4/MOV/WMV: Windows properties
+            if (FileTagWriter.CanWrite(m.Path) || m.Kind == MediaKind.Photo) t = FileTagWriter.Read(m.Path); // MP4/MOV/WMV and pictures: Windows properties
             else if (ffprobe != null) t = ReadWithFfprobe(m.Path, ffprobe);              // MKV and others
         }
         catch { return false; }
@@ -31,9 +31,16 @@ public static class FileTagReader
             Put(m, Fields.Artist, t.Artists, folders);
             Put(m, Fields.Genre, t.Genres, folders);
             Put(m, Fields.Group, string.IsNullOrWhiteSpace(t.Group) ? Array.Empty<string>() : t.Group!.Split(';'), folders);
-            Put(m, Fields.Tag, t.Tags, folders);
+            // Photos: people and album are also stored as keywords (for other programs); they are not real tags here.
+            var tags = m.IsPhoto
+                ? t.Tags.Where(k => !t.Artists.Contains(k, StringComparer.OrdinalIgnoreCase)
+                                    && !m.Get(Fields.Album).Contains(k, StringComparer.OrdinalIgnoreCase)).ToArray()
+                : t.Tags;
+            Put(m, Fields.Tag, tags, folders);
             Put(m, Fields.Album, string.IsNullOrWhiteSpace(t.Album) ? Array.Empty<string>() : t.Album!.Split(';'), folders);
             m.FileRating = Math.Clamp(t.Rating, 0, 5);
+            m.Taken = t.Taken;
+            m.Camera = t.Camera;
         }
         m.TagsRead = true;
         return true;

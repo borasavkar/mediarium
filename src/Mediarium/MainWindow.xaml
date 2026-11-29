@@ -39,13 +39,30 @@
         <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,8">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                    <Button Content="📁 Klasör…" Click="ChooseLibrary_Click" ToolTip="Kütüphane klasörünü seç"/>
-                    <TextBlock Text="{Binding LibraryRoot}" Foreground="{StaticResource Muted}" VerticalAlignment="Center"
-                               Margin="8,0,12,0" MaxWidth="220" TextTrimming="CharacterEllipsis"/>
+                    <Button x:Name="AddFolderButton" Content="📁 Klasör ekle ▾" Click="ChooseLibrary_Click"
+                            ToolTip="Kütüphaneye video ya da fotoğraf klasörü ekle. Klasörleri Ayarlar'dan görebilir, çıkarabilirsiniz.">
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="🎬 Video klasörü ekle…" Click="AddVideoFolder_Click"/>
+                                <MenuItem Header="🖼 Fotoğraf klasörü ekle…" Click="AddPhotoFolder_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <TextBlock Text="{Binding LibraryRootsText}" ToolTip="{Binding LibraryRootsText}" Foreground="{StaticResource Muted}"
+                               VerticalAlignment="Center" Margin="8,0,12,0" MaxWidth="220" TextTrimming="CharacterEllipsis"/>
                     <Button Content="⟳ Tara" Command="{Binding ScanCommand}" Style="{StaticResource AccentButton}"
-                            ToolTip="Klasörü tara (F5). Dosyalara dokunulmaz, yalnızca okunur."/>
+                            ToolTip="Kütüphane klasörlerini tara (F5). Dosyalara dokunulmaz, yalnızca okunur."/>
                     <Button Content="Durdur" Command="{Binding StopCommand}" Margin="6,0,0,0"
                             Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}"/>
+                    <!-- Video / Photo / All -->
+                    <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5"
+                            Margin="16,0,0,0" Padding="3,3,3,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource TabRadio}" GroupName="kind" Content="🎬 Video" IsChecked="{Binding ShowVideos}"/>
+                            <RadioButton Style="{StaticResource TabRadio}" GroupName="kind" Content="🖼 Fotoğraf" IsChecked="{Binding ShowPhotos}"/>
+                            <RadioButton Style="{StaticResource TabRadio}" GroupName="kind" Content="Hepsi" IsChecked="{Binding ShowAll}"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -194,6 +211,16 @@
                                 <Image Source="{Binding Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="#B0000000" CornerRadius="3"
                                         Padding="4,1" Margin="4">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Style.Triggers>
+                                                <!-- photos have no duration: no empty badge -->
+                                                <DataTrigger Binding="{Binding DurationText}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
                                     <TextBlock Text="{Binding DurationText}" FontSize="11"/>
                                 </Border>
                             </Grid>
@@ -273,6 +300,8 @@
                     </DataGridTemplateColumn>
                     <DataGridTextColumn Header="Süre" SortMemberPath="Süre" Binding="{Binding DurationText}" Width="60" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Çözünürlük" SortMemberPath="Çözünürlük" Binding="{Binding ResolutionText}" Width="85" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Çekim tarihi" SortMemberPath="Çekim tarihi" Binding="{Binding TakenText}" Width="110" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Makine" SortMemberPath="Makine" Binding="{Binding Camera}" Width="*" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Boyut" SortMemberPath="Boyut" Binding="{Binding SizeText}" Width="75" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Uzantı" Binding="{Binding Extension}" Width="55" SortMemberPath="Dosya türü" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Klasör" SortMemberPath="Klasör" Binding="{Binding RelativeDir}" Width="1.5*" ElementStyle="{StaticResource CellText}"/>
@@ -282,11 +311,36 @@
             <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="{StaticResource Line}"/>
 
             <!-- ===== details / editor ===== -->
-            <ScrollViewer Grid.Column="4" Background="{StaticResource Panel}" VerticalScrollBarVisibility="Auto">
+            <ScrollViewer Grid.Column="4" Background="{StaticResource Panel}" VerticalScrollBarVisibility="Auto" PreviewMouseWheel="Details_PreviewMouseWheel">
                 <StackPanel Margin="12" DataContext="{Binding Edit}">
-                    <Grid Height="170" Background="#111214" Margin="0,0,0,8">
+                    <Grid Background="#111214" Margin="0,0,0,8">
+                        <Grid.Style>
+                            <Style TargetType="Grid">
+                                <Setter Property="Height" Value="170"/>
+                                <Style.Triggers>
+                                    <!-- photos get a bigger preview -->
+                                    <DataTrigger Binding="{Binding First.IsPhoto}" Value="True">
+                                        <Setter Property="Height" Value="300"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Grid.Style>
                         <Image Source="{Binding First.Thumbnail}" Stretch="Uniform"/>
+                        <Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Cover}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <Image Source="{Binding Cover}" Height="120" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock Text="Kapak" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Bottom" Margin="8,0,0,0"/>
+                    </StackPanel>
                     <TextBlock Text="{Binding Caption}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
 
                     <StackPanel IsEnabled="{Binding HasItems}">
@@ -300,7 +354,19 @@
 
                         <TextBlock Text="Başlık" Foreground="{StaticResource Muted}" FontSize="11"/>
                         <TextBox Text="{Binding Title, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
-                        <TextBlock Text="Sanatçı" Foreground="{StaticResource Muted}" FontSize="11"/>
+                        <TextBlock Foreground="{StaticResource Muted}" FontSize="11">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="Sanatçı"/>
+                                    <Style.Triggers>
+                                        <!-- for photos the same field holds the people in the picture -->
+                                        <DataTrigger Binding="{Binding First.IsPhoto}" Value="True">
+                                            <Setter Property="Text" Value="Kişiler (fotoğraftakiler)"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <TextBox Text="{Binding Artist, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
                         <TextBlock Text="Tür" Foreground="{StaticResource Muted}" FontSize="11"/>
                         <TextBox Text="{Binding Genre, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
@@ -319,7 +385,18 @@
                         </StackPanel>
 
                         <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                            <Button Content="▶ Oynat" Style="{StaticResource AccentButton}" Command="{Binding DataContext.PlayCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                            <Button Command="{Binding DataContext.PlayCommand, RelativeSource={RelativeSource AncestorType=Window}}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource AccentButton}">
+                                        <Setter Property="Content" Value="▶ Oynat"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding First.IsPhoto}" Value="True">
+                                                <Setter Property="Content" Value="🖼 Aç"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
                             <Button Content="Klasörde göster" Margin="6,0,0,0" Command="{Binding DataContext.ShowInFolderCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
                             <Button Content="Adı değiştir…" Margin="6,0,0,0" Click="Rename_Click" IsEnabled="{Binding IsSingle}" ToolTip="Dosyayı yeniden adlandır (F2)"/>
                         </StackPanel>
@@ -328,12 +405,27 @@
                     <StackPanel Margin="0,16,0,0" Visibility="{Binding IsSingle, Converter={StaticResource BoolVis}}">
                         <TextBlock Text="Dosya" Foreground="{StaticResource Muted}" FontSize="11"/>
                         <TextBlock Text="{Binding First.Path}" TextWrapping="Wrap" FontSize="12" Margin="0,2,0,8"/>
-                        <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap">
+                        <!-- videos -->
+                        <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                   Visibility="{Binding First.IsPhoto, Converter={StaticResource InverseBoolVis}}">
                             <Run Text="{Binding First.DurationText, Mode=OneWay}"/>
                             <Run Text=" · "/><Run Text="{Binding First.ResolutionText, Mode=OneWay}"/>
                             <Run Text=" · "/><Run Text="{Binding First.SizeText, Mode=OneWay}"/>
                             <Run Text=" · oynatma: "/><Run Text="{Binding First.PlayCount, Mode=OneWay}"/>
                         </TextBlock>
+                        <!-- photos -->
+                        <StackPanel Visibility="{Binding First.IsPhoto, Converter={StaticResource BoolVis}}">
+                            <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap">
+                                <Run Text="{Binding First.ResolutionText, Mode=OneWay}"/>
+                                <Run Text=" · "/><Run Text="{Binding First.SizeText, Mode=OneWay}"/>
+                            </TextBlock>
+                            <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0">
+                                <Run Text="Çekim: "/><Run Text="{Binding First.TakenInfo, Mode=OneWay}"/>
+                            </TextBlock>
+                            <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0">
+                                <Run Text="Makine: "/><Run Text="{Binding First.CameraInfo, Mode=OneWay}"/>
+                            </TextBlock>
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>

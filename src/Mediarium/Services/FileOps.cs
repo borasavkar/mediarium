@@ -45,9 +45,20 @@ public static class FileOps
         Genres = m.Get(Fields.Genre).ToArray(),
         Group = m.Get(Fields.Group).Count > 0 ? string.Join("; ", m.Get(Fields.Group)) : "",
         Album = m.Get(Fields.Album).Count > 0 ? string.Join("; ", m.Get(Fields.Album)) : "",
-        Tags = m.Get(Fields.Tag).ToArray(),
+        Tags = TagsForFile(m),
         Rating = m.Rating,
     };
+
+    /// <summary>
+    /// Photos: the people and the album are written as keywords too, because Apple Photos, Lightroom and most
+    /// other programs read keywords but not people/album fields. (Hidden again when the file is read back.)
+    /// </summary>
+    private static string[] TagsForFile(MediaItem m)
+    {
+        if (!m.IsPhoto) return m.Get(Fields.Tag).ToArray();
+        return m.Get(Fields.Tag).Concat(m.Get(Fields.Artist)).Concat(m.Get(Fields.Album))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
 
     /// <summary>Writes app data into the files' Windows properties. Updates size/date on the items afterwards.</summary>
     public static Task<WriteResult> WriteTagsAsync(IReadOnlyList<MediaItem> items, IProgress<string>? progress) => Run(() =>

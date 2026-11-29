@@ -4,15 +4,85 @@
         Title="Ayarlar" Icon="/Mediarium.ico" Width="620" SizeToContent="Height" ResizeMode="NoResize"
         MaxHeight="{x:Static SystemParameters.MaximizedPrimaryScreenHeight}"
         WindowStartupLocation="CenterOwner" Background="{StaticResource Panel}" FontFamily="Segoe UI" FontSize="13">
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-    <StackPanel Margin="18">
-        <TextBlock Text="Video oynatıcı" FontWeight="SemiBold"/>
+    <Window.Resources>
+        <Style x:Key="RootsListStyle" TargetType="ListBox">
+            <Setter Property="Height" Value="70"/>
+            <Setter Property="Background" Value="#1A1B1E"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="b" Background="Transparent" CornerRadius="3" Padding="6,3">
+                                        <ContentPresenter/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="b" Property="Background" Value="{StaticResource Card}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="b" Property="Background" Value="{StaticResource AccentSoft}"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" ToolTip="{Binding}" TextTrimming="CharacterEllipsis"/>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">    <StackPanel Margin="18">
+        <TextBlock Text="Video klasörleri" FontWeight="SemiBold"/>
+        <TextBlock Text="Bu klasörlerden (alt klasörleri dahil) yalnızca videolar alınır. İçlerindeki resimleri görmek isterseniz klasörü ayrıca fotoğraf klasörü olarak ekleyin. Bir klasörü çıkarmak dosyalara dokunmaz."
+                   Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"/>
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0">
+                <Button Content="Ekle…" Click="AddVideoRoot_Click"/>
+                <Button Content="Çıkar" Margin="0,6,0,0" Click="RemoveVideoRoot_Click"/>
+            </StackPanel>
+            <ListBox x:Name="VideoRootsList" ItemsSource="{Binding VideoRoots}" Style="{StaticResource RootsListStyle}"/>
+        </DockPanel>
+
+        <TextBlock Text="Fotoğraf klasörleri" FontWeight="SemiBold" Margin="0,14,0,0"/>
+        <TextBlock Text="Bu klasörlerden yalnızca fotoğraflar alınır. Aynı klasör hem video hem fotoğraf klasörü olabilir."
+                   Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"/>
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0">
+                <Button Content="Ekle…" Click="AddPhotoRoot_Click"/>
+                <Button Content="Çıkar" Margin="0,6,0,0" Click="RemovePhotoRoot_Click"/>
+            </StackPanel>
+            <ListBox x:Name="PhotoRootsList" ItemsSource="{Binding PhotoRoots}" Style="{StaticResource RootsListStyle}"/>
+        </DockPanel>
+
+        <TextBlock Text="Video oynatıcı" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock Text="Boş bırakılırsa Windows'un o dosya türü için varsayılan programı kullanılır."
                    Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"/>
         <DockPanel>
             <Button DockPanel.Dock="Right" Content="Temizle" Margin="6,0,0,0" Click="ClearPlayer_Click"/>
             <Button DockPanel.Dock="Right" Content="Seç…" Margin="6,0,0,0" Click="BrowsePlayer_Click"/>
             <TextBox Text="{Binding PlayerPath, UpdateSourceTrigger=PropertyChanged}"/>
+        </DockPanel>
+
+        <TextBlock Text="Fotoğraf görüntüleyici" FontWeight="SemiBold" Margin="0,18,0,0"/>
+        <TextBlock Text="Boş bırakılırsa Windows'un resimler için varsayılan programı (genelde Fotoğraflar) kullanılır."
+                   Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"/>
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Temizle" Margin="6,0,0,0" Click="ClearViewer_Click"/>
+            <Button DockPanel.Dock="Right" Content="Seç…" Margin="6,0,0,0" Click="BrowseViewer_Click"/>
+            <TextBox Text="{Binding PhotoViewerPath, UpdateSourceTrigger=PropertyChanged}"/>
         </DockPanel>
 
         <TextBlock Text="FFmpeg (küçük resimler için)" FontWeight="SemiBold" Margin="0,18,0,0"/>
@@ -23,7 +93,7 @@
 
         <TextBlock Text="Klasörü izle" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <CheckBox IsChecked="{Binding WatchFolder}" Margin="0,6,0,0" Foreground="{StaticResource Text}">
-            <TextBlock Text="Klasöre eklenen, silinen ya da adı değişen videoları kendiliğinden listeye yansıt" TextWrapping="Wrap"/>
+            <TextBlock Text="Klasörlere eklenen, silinen ya da adı değişen dosyaları kendiliğinden listeye yansıt" TextWrapping="Wrap"/>
         </CheckBox>
         <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"
                    Text="Uygulama açıkken çalışır; değişiklikten birkaç saniye sonra liste güncellenir. Uygulama açılırken de kapalıyken yapılan değişiklikleri kontrol eder."/>

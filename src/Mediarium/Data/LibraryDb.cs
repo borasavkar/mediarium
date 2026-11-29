@@ -60,6 +60,8 @@ public sealed class LibraryDb : IDisposable
         // Columns added after v0.1 (older databases get them here).
         AddColumnIfMissing("media", "file_rating", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("media", "tags_read", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing("media", "taken", "INTEGER");
+        AddColumnIfMissing("media", "camera", "TEXT");
     }
 
     private void AddColumnIfMissing(string table, string column, string definition)
@@ -78,7 +80,9 @@ public sealed class LibraryDb : IDisposable
             using var tx = _cn.BeginTransaction();
             using var up = _cn.CreateCommand();
             up.Transaction = tx;
-            up.CommandText = "UPDATE media SET file_rating=$r, tags_read=$t WHERE id=$id; DELETE FROM file_value WHERE media_id=$id;";
+            up.CommandText = "UPDATE media SET file_rating=$r, tags_read=$t, taken=$tk, camera=$cam WHERE id=$id; DELETE FROM file_value WHERE media_id=$id;";
+            var tk = up.Parameters.Add(new SqliteParameter { ParameterName = "$tk" });
+            var cam = up.Parameters.Add(new SqliteParameter { ParameterName = "$cam" });
             var r = up.Parameters.Add(new SqliteParameter { ParameterName = "$r" });
             var t = up.Parameters.Add(new SqliteParameter { ParameterName = "$t" });
             var id = up.Parameters.Add(new SqliteParameter { ParameterName = "$id" });
@@ -91,6 +95,8 @@ public sealed class LibraryDb : IDisposable
             foreach (var m in items)
             {
                 r.Value = m.FileRating; t.Value = m.TagsRead ? 1 : 0; id.Value = m.Id;
+                tk.Value = m.Taken is { } when ? when.Ticks : DBNull.Value;
+                cam.Value = (object?)m.Camera ?? DBNull.Value;
                 up.ExecuteNonQuery();
                 foreach (var (field, list) in m.FileValues)
                     foreach (var value in list) { iid.Value = m.Id; f.Value = field; v.Value = value; ins.ExecuteNonQuery(); }
@@ -266,7 +272,7 @@ public sealed class LibraryDb : IDisposable
             {
                 c.CommandText = """
                     SELECT id,path,rel_dir,file_name,ext,kind,size,mtime,added,duration,width,height,
-                           missing,play_count,last_played,thumb_state,title,rating,rating_from,file_rating,tags_read FROM media
+                           missing,play_count,last_played,thumb_state,title,rating,rating_from,file_rating,tags_read,taken,camera FROM media
                     """;
                 using var r = c.ExecuteReader();
                 while (r.Read())
@@ -285,6 +291,8 @@ public sealed class LibraryDb : IDisposable
                     m.RatingFrom = (RatingSource)r.GetInt32(18);
                     m.FileRating = r.GetInt32(19);
                     m.TagsRead = r.GetInt32(20) != 0;
+                    if (!r.IsDBNull(21)) m.Taken = new DateTime(r.GetInt64(21), DateTimeKind.Utc);
+                    if (!r.IsDBNull(22)) m.Camera = r.GetString(22);
                     m.Rating = r.GetInt32(17);
                     byId[m.Id] = m;
                 }

@@ -9,6 +9,17 @@ public sealed record ScanResult(int Total, int Added, int Changed, int Missing, 
     public bool NothingChanged => Dirty.Count == 0;
     /// <summary>Videos that were missing (deleted, moved away) and are back at the same place.</summary>
     public int Restored { get; init; }
+    public int Videos { get; init; }
+    public int Photos { get; init; }
+    /// <summary>Cover pictures found (front.jpg, cover.jpg…), used for the videos next to them.</summary>
+    public int Covers { get; init; }
+
+    /// <summary>Adds up the results of several library folders.</summary>
+    public ScanResult Merge(ScanResult o) => new(Total + o.Total, Added + o.Added, Changed + o.Changed, Missing + o.Missing,
+        Relinked + o.Relinked, Shortcuts + o.Shortcuts, Links.Concat(o.Links).ToList(), Dirty.Concat(o.Dirty).ToList())
+    {
+        Restored = Restored + o.Restored, Videos = Videos + o.Videos, Photos = Photos + o.Photos, Covers = Covers + o.Covers,
+    };
 }
 
 /// <summary>
@@ -19,10 +30,16 @@ public static class LibraryScanner
     public static readonly HashSet<string> VideoExt = new(StringComparer.OrdinalIgnoreCase)
         { ".mp4", ".mkv", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".mpg", ".mpeg", ".ts", ".flv" };
     public static readonly HashSet<string> PhotoExt = new(StringComparer.OrdinalIgnoreCase)
-        { ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic" };
+        { ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".tif", ".tiff" };
+
+    /// <summary>Pictures with these names are a folder's cover art (DVD/scene covers), not photos. Earlier = preferred.</summary>
+    private static readonly string[] CoverNames = { "front", "cover", "folder", "poster", "back" };
+
+    public static bool IsCoverName(string path) =>
+        CoverNames.Contains(Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase);
 
     public static ScanResult Scan(string root, List<MediaItem> library, IReadOnlyDictionary<string, FolderRole> roles,
-        bool includePhotos, IProgress<string>? progress, CancellationToken ct)
+        bool includeVideos, bool includePhotos, IProgress<string>? progress, CancellationToken ct)
     {
         root = Path.GetFullPath(root).TrimEnd('\\');
         var opts = new EnumerationOptions
@@ -34,12 +51,18 @@ public static class LibraryScanner
 
         var media = new List<FileInfo>();
         var links = new List<string>();
+        var covers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // folder -> cover picture
         int seen = 0;
         foreach (var path in Directory.EnumerateFiles(root, "*", opts))
         {
             ct.ThrowIfCancellationRequested();
             var ext = Path.GetExtension(path);
-            if (VideoExt.Contains(ext) || (includePhotos && PhotoExt.Contains(ext))) media.Add(new FileInfo(path));
+            if (PhotoExt.Contains(ext) && IsCoverName(path))
+            {
+                var dir = Path.GetDirectoryName(path)!;
+                if (!covers.TryGetValue(dir, out var cur) || CoverRank(path) < CoverRank(cur)) covers[dir] = path;
+            }
+            else if ((includeVideos && VideoExt.Contains(ext)) || (includePhotos && PhotoExt.Contains(ext))) media.Add(new FileInfo(path));
             else if (ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase)) links.Add(path);
             if (++seen % 500 == 0) progress?.Report($"Dosyalar listeleniyor… {seen:N0}");
         }
@@ -134,6 +157,7 @@ public static class LibraryScanner
                     AddSegments(item, r == "." ? "" : r, true);
                 }
             }
+            item.CoverPath = item.Kind == MediaKind.Video && covers.TryGetValue(fi.DirectoryName!, out var cover) ? cover : null;
             FolderRoles.Apply(item, roles);
             found.Add(item);
             if (before == null || before != Signature(item)) dirty.Add(item);
@@ -141,13 +165,27 @@ public static class LibraryScanner
 
         int missing = 0;
         foreach (var m in library)
-            if (!found.Contains(m) && m.Path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
+            // Only the kinds this folder was scanned for: photos in a video-only folder are not "missing", just not listed.
+            if (!found.Contains(m) && m.Path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)
+                && (m.Kind == MediaKind.Photo ? includePhotos : includeVideos))
             {
                 if (!m.Missing) { missing++; dirty.Add(m); }
                 m.Missing = true;
             }
 
-        return new ScanResult(media.Count, added, changed, missing, relinked, shortcutHits, linkList, dirty) { Restored = restored };
+        return new ScanResult(media.Count, added, changed, missing, relinked, shortcutHits, linkList, dirty)
+        {
+            Restored = restored,
+            Videos = media.Count(f => VideoExt.Contains(f.Extension)),
+            Photos = media.Count(f => PhotoExt.Contains(f.Extension)),
+            Covers = covers.Count,
+        };
+    }
+
+    private static int CoverRank(string path)
+    {
+        var i = Array.FindIndex(CoverNames, n => n.Equals(Path.GetFileNameWithoutExtension(path), StringComparison.OrdinalIgnoreCase));
+        return i < 0 ? int.MaxValue : i;
     }
 
     /// <summary>Everything the scan can change about an item, as one string.</summary>

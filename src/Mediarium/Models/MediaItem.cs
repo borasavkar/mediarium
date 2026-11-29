@@ -75,6 +75,19 @@ public sealed class MediaItem : INotifyPropertyChanged
     /// <summary>Values read from the file itself (MP4/MKV tags), already cleaned of junk.</summary>
     public Dictionary<string, List<string>> FileValues { get; } = new();
 
+    /// <summary>Photos: when the picture was taken (EXIF), if known.</summary>
+    public DateTime? Taken { get; set; }
+    /// <summary>Photos: camera / phone model (EXIF), if known.</summary>
+    public string? Camera { get; set; }
+    public string TakenText => Taken is { } t ? t.ToLocalTime().ToString("dd.MM.yyyy HH:mm") : "";
+    public string TakenInfo => TakenText.Length > 0 ? TakenText : "bilinmiyor";
+    public string CameraInfo => string.IsNullOrEmpty(Camera) ? "bilinmiyor" : Camera;
+
+    /// <summary>Videos: a cover picture (front.jpg, cover.jpg…) found in the same folder, if any. Set by the scan.</summary>
+    public string? CoverPath { get; set; }
+
+    public bool IsPhoto => Kind == MediaKind.Photo;
+
     /// <summary>Stars stored in the file (Windows rating / Matroska RATING), 0 if none.</summary>
     public int FileRating { get; set; }
 
@@ -134,6 +147,7 @@ public sealed class MediaItem : INotifyPropertyChanged
         SearchText = string.Join(' ', Title, FileName, RelativeDir, Artists, Genres, Groups, Albums, Tags).ToLowerInvariant();
         Notify(nameof(Title)); Notify(nameof(Artists)); Notify(nameof(Genres));
         Notify(nameof(Groups)); Notify(nameof(Tags)); Notify(nameof(Albums));
+        Notify(nameof(TakenText)); Notify(nameof(Camera)); Notify(nameof(TakenInfo)); Notify(nameof(CameraInfo));
     }
 
     private BitmapSource? _thumb;

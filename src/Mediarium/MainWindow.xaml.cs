@@ -33,25 +33,46 @@ public partial class MainWindow : Window
         {
             await _vm.LoadAsync();
             var args = Environment.GetCommandLineArgs();
-            var i = Array.IndexOf(args, "--library");
-            if (i > 0 && i + 1 < args.Length && Directory.Exists(args[i + 1]))
+            // "--library <folder>" (videos) and "--photos <folder>" may each be given several times.
+            var added = false;
+            for (int i = 1; i + 1 < args.Length; i++)
             {
-                _vm.LibraryRoot = args[i + 1];
-                await _vm.ScanAsync();
+                if (!Directory.Exists(args[i + 1])) continue;
+                if (args[i] == "--library") { _vm.AddLibraryRoot(args[i + 1], MediaKind.Video); added = true; }
+                else if (args[i] == "--photos") { _vm.AddLibraryRoot(args[i + 1], MediaKind.Photo); added = true; }
             }
-            else if (string.IsNullOrEmpty(_vm.LibraryRoot)) ChooseLibrary_Click(this, new RoutedEventArgs());
+            if (!added && !_vm.HasLibrary) ChooseLibrary_Click(this, new RoutedEventArgs());
         };
         Closed += (_, _) => _vm.Dispose();
     }
 
     // ---------- toolbar ----------
+    /// <summary>The toolbar button opens its little menu: video folder or photo folder.</summary>
     private void ChooseLibrary_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog { Title = "Video klasörünü seçin" };
-        if (Directory.Exists(_vm.LibraryRoot)) dlg.InitialDirectory = _vm.LibraryRoot;
-        if (dlg.ShowDialog(this) != true) return;
-        _vm.LibraryRoot = dlg.FolderName;
-        _ = _vm.ScanAsync();
+        if (_vm.HasLibrary || sender != this)
+        {
+            AddFolderButton.ContextMenu!.PlacementTarget = AddFolderButton;
+            AddFolderButton.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            AddFolderButton.ContextMenu.IsOpen = true;
+        }
+        else AddFolder(this, _vm, MediaKind.Video); // very first start: the video folder
+    }
+
+    private void AddVideoFolder_Click(object sender, RoutedEventArgs e) => AddFolder(this, _vm, MediaKind.Video);
+    private void AddPhotoFolder_Click(object sender, RoutedEventArgs e) => AddFolder(this, _vm, MediaKind.Photo);
+
+    /// <summary>Asks for a folder and adds it as a video or photo folder (used by the toolbar and Settings).</summary>
+    public static void AddFolder(Window owner, MainViewModel vm, MediaKind kind)
+    {
+        var dlg = new OpenFolderDialog
+        {
+            Title = kind == MediaKind.Photo ? "Fotoğraf klasörünü seçin" : "Video klasörünü seçin",
+        };
+        var last = (kind == MediaKind.Photo ? vm.PhotoRoots : vm.VideoRoots).LastOrDefault() ?? vm.AllRootPaths.LastOrDefault();
+        if (last != null && Directory.Exists(last)) dlg.InitialDirectory = last;
+        if (dlg.ShowDialog(owner) != true) return;
+        vm.AddLibraryRoot(dlg.FolderName, kind);
     }
 
     private void GridView_Click(object sender, RoutedEventArgs e) => _vm.IsGridView = true;
@@ -268,6 +289,14 @@ public partial class MainWindow : Window
     }
 
     private void Rename_Click(object sender, RoutedEventArgs e) => Rename();
+
+    /// <summary>Text boxes swallow the mouse wheel even when they have nothing to scroll; scroll the panel instead.</summary>
+    private void Details_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sender is not ScrollViewer sv) return;
+        sv.ScrollToVerticalOffset(sv.VerticalOffset - e.Delta / 3.0);
+        e.Handled = true;
+    }
 
     private void Rename()
     {

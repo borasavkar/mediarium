@@ -33,6 +33,27 @@ public partial class SettingsWindow : Window
 
     private void ClearPlayer_Click(object sender, RoutedEventArgs e) => _vm.PlayerPath = "";
 
+    private void BrowseViewer_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog { Title = "Fotoğraf görüntüleyiciyi seçin", Filter = "Programlar (*.exe)|*.exe" };
+        if (dlg.ShowDialog(this) == true) _vm.PhotoViewerPath = dlg.FileName;
+    }
+
+    private void ClearViewer_Click(object sender, RoutedEventArgs e) => _vm.PhotoViewerPath = "";
+
+    private void AddVideoRoot_Click(object sender, RoutedEventArgs e) => MainWindow.AddFolder(this, _vm, Models.MediaKind.Video);
+    private void AddPhotoRoot_Click(object sender, RoutedEventArgs e) => MainWindow.AddFolder(this, _vm, Models.MediaKind.Photo);
+
+    private void RemoveVideoRoot_Click(object sender, RoutedEventArgs e)
+    {
+        if (VideoRootsList.SelectedItem is string root) _vm.RemoveLibraryRoot(root, Models.MediaKind.Video);
+    }
+
+    private void RemovePhotoRoot_Click(object sender, RoutedEventArgs e)
+    {
+        if (PhotoRootsList.SelectedItem is string root) _vm.RemoveLibraryRoot(root, Models.MediaKind.Photo);
+    }
+
     private void BrowseFfmpeg_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFolderDialog { Title = "ffmpeg.exe ve ffprobe.exe bulunan klasörü seçin" };

@@ -26,7 +26,15 @@ public sealed class MainViewModel : Observable, IDisposable
     {
         _db = new LibraryDb();
         _roles = _db.LoadFolderRoles();
-        _libraryRoot = _db.GetSetting("library_root") ?? "";
+        // Video folders and photo folders are separate lists. Older versions had one list of folders
+        // ("library_roots", or a single "library_root"): those become video folders.
+        static string[] Split(string? s) => (s ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var videoSetting = _db.GetSetting("video_roots");
+        foreach (var r in videoSetting != null ? Split(videoSetting) : Split(_db.GetSetting("library_roots") ?? _db.GetSetting("library_root")))
+            VideoRoots.Add(r);
+        foreach (var r in Split(_db.GetSetting("photo_roots"))) PhotoRoots.Add(r);
+        _kindFilter = Enum.TryParse<KindFilter>(_db.GetSetting("kind_filter"), out var kf) ? kf : KindFilter.Video;
+        _photoViewerPath = _db.GetSetting("photo_viewer_path") ?? "";
         _playerPath = _db.GetSetting("player_path") ?? "";
         _writeFiles = _db.GetSetting("write_files") != "0"; // on unless the user turned it off
         _watch = _db.GetSetting("watch_folder") != "0";
@@ -62,11 +70,13 @@ public sealed class MainViewModel : Observable, IDisposable
             new("Albüm", (s, d) => (d ? s.OrderByDescending(m => m.Albums, cmp) : s.OrderBy(m => m.Albums, cmp)).ThenBy(m => m.Title, cmp)),
             new("Etiket", (s, d) => (d ? s.OrderByDescending(m => m.Tags, cmp) : s.OrderBy(m => m.Tags, cmp)).ThenBy(m => m.Title, cmp)),
             new("Çözünürlük", (s, d) => By(s, !d, m => m.Height).ThenBy(m => m.Title, cmp)),
+            new("Çekim tarihi", (s, d) => By(s, !d, m => m.Taken ?? DateTime.MinValue).ThenBy(m => m.Title, cmp)),
+            new("Makine", (s, d) => (d ? s.OrderByDescending(m => m.Camera ?? "", cmp) : s.OrderBy(m => m.Camera ?? "", cmp)).ThenBy(m => m.Title, cmp)),
             new("Dosya türü", (s, d) => (d ? s.OrderByDescending(m => m.Extension) : s.OrderBy(m => m.Extension)).ThenBy(m => m.Title, cmp)),
         };
         _sort = SortOptions.First(o => o.Title == "Eklenme tarihi"); // newest first when the app opens
 
-        ScanCommand = new RelayCommand(() => _ = ScanAsync(), () => !IsBusy && Directory.Exists(LibraryRoot));
+        ScanCommand = new RelayCommand(() => _ = ScanAsync(), () => !IsBusy && AllRootPaths.Any(Directory.Exists));
         PlayCommand = new RelayCommand(p => Play(p as MediaItem ?? Edit.First), _ => Edit.HasItems);
         ShowInFolderCommand = new RelayCommand(() => ShowInFolder(Edit.First), () => Edit.IsSingle);
         SaveEditCommand = new RelayCommand(SaveEdit, () => Edit.HasItems);
@@ -104,11 +114,119 @@ public sealed class MainViewModel : Observable, IDisposable
     private bool _gridView = true;
     public bool IsGridView { get => _gridView; set => Set(ref _gridView, value); }
 
-    private string _libraryRoot;
-    public string LibraryRoot
+    // ---------- library folders ----------
+    /// <summary>Folders whose videos are in the library (pictures in them are not, except cover art).</summary>
+    public System.Collections.ObjectModel.ObservableCollection<string> VideoRoots { get; } = new();
+    /// <summary>Folders whose photos are in the library. The same folder can be in both lists.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<string> PhotoRoots { get; } = new();
+
+    private System.Collections.ObjectModel.ObservableCollection<string> RootsFor(MediaKind kind) =>
+        kind == MediaKind.Photo ? PhotoRoots : VideoRoots;
+
+    /// <summary>Every folder to scan or watch, once.</summary>
+    public List<string> AllRootPaths => VideoRoots.Concat(PhotoRoots).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Short text for the toolbar.</summary>
+    public string LibraryRootsText =>
+        (VideoRoots.Count, PhotoRoots.Count) switch
+        {
+            (0, 0) => "Klasör seçilmedi",
+            (1, 0) => "Video: " + VideoRoots[0],
+            (0, 1) => "Fotoğraf: " + PhotoRoots[0],
+            var (v, p) => $"{v} video, {p} fotoğraf klasörü",
+        };
+
+    public bool HasLibrary => VideoRoots.Count + PhotoRoots.Count > 0;
+
+    public void AddLibraryRoot(string folder, MediaKind kind)
     {
-        get => _libraryRoot;
-        set { if (Set(ref _libraryRoot, value)) { _db.SetSetting("library_root", value); StartWatching(); } }
+        folder = Path.GetFullPath(folder).TrimEnd('\\');
+        if (folder.Length == 2) folder += "\\"; // a whole drive ("E:\")
+        var list = RootsFor(kind);
+        var noun = kind == MediaKind.Photo ? "fotoğraf" : "video";
+        // Already covered (same folder, or inside one that is already a folder of this kind)?
+        if (list.Any(r => SameOrInside(folder, r))) { Status = $"\"{folder}\" zaten {noun} klasörü."; return; }
+        // A new parent replaces the folders of the same kind inside it.
+        foreach (var inner in list.Where(r => SameOrInside(r, folder)).ToList()) list.Remove(inner);
+        list.Add(folder);
+        SaveRoots();
+        Status = $"\"{folder}\" {noun} klasörü olarak eklendi; taranıyor…";
+        _ = ScanAsync();
+    }
+
+    public void RemoveLibraryRoot(string folder, MediaKind kind)
+    {
+        if (!RootsFor(kind).Remove(folder)) return;
+        SaveRoots();
+        Refresh(); // its files are hidden, not deleted: adding the folder again brings everything back
+        var noun = kind == MediaKind.Photo ? "fotoğraf" : "video";
+        Status = $"\"{folder}\" {noun} klasörlerinden çıkarıldı. Dosyalara dokunulmadı; yeniden eklerseniz bilgiler geri gelir.";
+    }
+
+    private void SaveRoots()
+    {
+        _db.SetSetting("video_roots", string.Join("|", VideoRoots));
+        _db.SetSetting("photo_roots", string.Join("|", PhotoRoots));
+        _videoPrefixes = _photoPrefixes = null;
+        Notify(nameof(LibraryRootsText));
+        Notify(nameof(HasLibrary));
+        StartWatching();
+    }
+
+    private static bool SameOrInside(string path, string root)
+    {
+        var r = root.TrimEnd('\\') + "\\";
+        var p = path.TrimEnd('\\') + "\\";
+        return p.StartsWith(r, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string[]? _videoPrefixes, _photoPrefixes;
+    /// <summary>True if the file is inside a folder added for its kind (a video in a video folder, a photo in a photo folder).</summary>
+    private bool InLibrary(MediaItem m)
+    {
+        _videoPrefixes ??= VideoRoots.Select(r => r.TrimEnd('\\') + "\\").ToArray();
+        _photoPrefixes ??= PhotoRoots.Select(r => r.TrimEnd('\\') + "\\").ToArray();
+        foreach (var p in m.IsPhoto ? _photoPrefixes : _videoPrefixes)
+            if (m.Path.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    public string? RootOf(MediaItem m) => RootsFor(m.Kind).FirstOrDefault(r => SameOrInside(m.Path, r))
+                                          ?? AllRootPaths.FirstOrDefault(r => SameOrInside(m.Path, r));
+
+    // ---------- video / photo ----------
+    public enum KindFilter { Video, Photo, All }
+
+    private KindFilter _kindFilter;
+    /// <summary>Which kind of files the lists show; remembered between sessions.</summary>
+    public KindFilter Kind
+    {
+        get => _kindFilter;
+        set
+        {
+            if (!Set(ref _kindFilter, value)) return;
+            _db.SetSetting("kind_filter", value.ToString());
+            Notify(nameof(ShowVideos)); Notify(nameof(ShowPhotos)); Notify(nameof(ShowAll));
+            Refresh();
+        }
+    }
+    public bool ShowVideos { get => _kindFilter == KindFilter.Video; set { if (value) Kind = KindFilter.Video; } }
+    public bool ShowPhotos { get => _kindFilter == KindFilter.Photo; set { if (value) Kind = KindFilter.Photo; } }
+    public bool ShowAll { get => _kindFilter == KindFilter.All; set { if (value) Kind = KindFilter.All; } }
+
+    private bool KindMatches(MediaItem m) => _kindFilter switch
+    {
+        KindFilter.Video => m.Kind == MediaKind.Video,
+        KindFilter.Photo => m.Kind == MediaKind.Photo,
+        _ => true,
+    };
+
+    private string _photoViewerPath;
+    /// <summary>Empty = Windows' default program for pictures.</summary>
+    public string PhotoViewerPath
+    {
+        get => _photoViewerPath;
+        set { if (Set(ref _photoViewerPath, value)) _db.SetSetting("photo_viewer_path", value); }
     }
 
     private string _playerPath;
@@ -136,7 +254,15 @@ public sealed class MainViewModel : Observable, IDisposable
     private bool _busy;
     public bool IsBusy { get => _busy; set => Set(ref _busy, value); }
 
-    public string CountText => $"{Items.Count:N0} / {_all.Count(m => !m.Missing):N0} video";
+    public string CountText
+    {
+        get
+        {
+            var total = _all.Count(m => !m.Missing && InLibrary(m) && KindMatches(m));
+            var noun = _kindFilter switch { KindFilter.Video => "video", KindFilter.Photo => "fotoğraf", _ => "öğe" };
+            return $"{Items.Count:N0} / {total:N0} {noun}";
+        }
+    }
 
     // ---------- commands ----------
     public RelayCommand ScanCommand { get; }
@@ -168,7 +294,7 @@ public sealed class MainViewModel : Observable, IDisposable
             : $"{_all.Count:N0} öğe {sw.ElapsedMilliseconds:N0} ms içinde yüklendi.";
         StartThumbnails();
         StartWatching();
-        if (_all.Count > 0 && Directory.Exists(LibraryRoot)) await ScanAsync(auto: true); // catch changes made while closed
+        if (_all.Count > 0 && AllRootPaths.Any(Directory.Exists)) await ScanAsync(auto: true); // catch changes made while closed (also finds cover pictures)
         StartTagReading();
     }
 
@@ -181,7 +307,10 @@ public sealed class MainViewModel : Observable, IDisposable
     /// <param name="auto">Started by the folder watcher or at start-up: quiet, and the list is only refreshed if something changed.</param>
     public async Task ScanAsync(bool auto = false)
     {
-        if (!Directory.Exists(LibraryRoot)) return;
+        var roots = AllRootPaths.Where(Directory.Exists).ToList();
+        var videoRoots = new HashSet<string>(VideoRoots, StringComparer.OrdinalIgnoreCase);
+        var photoRoots = new HashSet<string>(PhotoRoots, StringComparer.OrdinalIgnoreCase);
+        if (roots.Count == 0) return;
         if (IsBusy) { if (auto) _scanPending = true; return; }
         _work?.Cancel();
         _work = new CancellationTokenSource();
@@ -194,15 +323,22 @@ public sealed class MainViewModel : Observable, IDisposable
         try
         {
             var progress = new Progress<string>(s => { if (!auto) Status = s; });
-            var root = LibraryRoot;
             var snapshot = _all.ToList();
             result = await Task.Run(() =>
             {
-                var r = LibraryScanner.Scan(root, snapshot, _roles, includePhotos: false, progress, ct);
+                // Each library folder is scanned in turn; the results are added up.
+                ScanResult? total = null;
+                foreach (var root in roots)
+                {
+                    // A folder only brings in the kind(s) it was added for.
+                    var r = LibraryScanner.Scan(root, snapshot, _roles,
+                        includeVideos: videoRoots.Contains(root), includePhotos: photoRoots.Contains(root), progress, ct);
+                    total = total == null ? r : total.Merge(r);
+                }
                 ((IProgress<string>)progress).Report("Veritabanına yazılıyor…");
-                _db.SaveScanned(r.Dirty);
-                _db.SaveShortcuts(r.Links);
-                return r;
+                _db.SaveScanned(total!.Dirty);
+                _db.SaveShortcuts(total.Links);
+                return total;
             }, ct);
             // Safety net: if two items ended up on the same database row, keep the one the app already had.
             _all = snapshot.GroupBy(m => m.Id).SelectMany(g => g.Key > 0 ? g.Take(1) : g).ToList();
@@ -212,17 +348,17 @@ public sealed class MainViewModel : Observable, IDisposable
                 try { Refresh(); } finally { BackgroundRefresh = false; }
             }
             if (!auto)
-                Status = $"Tarama bitti ({sw.Elapsed.TotalSeconds:0.0} sn): {result.Total:N0} video, {result.Added:N0} yeni, " +
+                Status = $"Tarama bitti ({sw.Elapsed.TotalSeconds:0.0} sn): {result.Videos:N0} video, {result.Photos:N0} fotoğraf, {result.Added:N0} yeni, " +
                          $"{result.Changed:N0} değişmiş, {result.Relinked:N0} taşınmış, {result.Missing:N0} kayıp, " +
-                         $"{result.Shortcuts:N0} videoya kısayol bağlı.";
+                         $"{result.Shortcuts:N0} dosyaya kısayol bağlı, {result.Covers:N0} kapak resmi.";
             else if (!result.NothingChanged)
             {
                 var parts = new List<string>();
-                if (result.Added > 0) parts.Add($"{result.Added:N0} yeni video eklendi");
-                if (result.Restored > 0) parts.Add($"{result.Restored:N0} video geri geldi");
-                if (result.Missing > 0) parts.Add($"{result.Missing:N0} video klasörden kaldırılmış");
-                if (result.Relinked > 0) parts.Add($"{result.Relinked:N0} video taşınmış");
-                if (result.Changed > 0) parts.Add($"{result.Changed:N0} video değişmiş");
+                if (result.Added > 0) parts.Add($"{result.Added:N0} yeni dosya eklendi");
+                if (result.Restored > 0) parts.Add($"{result.Restored:N0} dosya geri geldi");
+                if (result.Missing > 0) parts.Add($"{result.Missing:N0} dosya klasörden kaldırılmış");
+                if (result.Relinked > 0) parts.Add($"{result.Relinked:N0} dosya taşınmış");
+                if (result.Changed > 0) parts.Add($"{result.Changed:N0} dosya değişmiş");
                 Status = $"Klasör değişti ({DateTime.Now:HH:mm}): " + (parts.Count > 0 ? string.Join(", ", parts) : "klasör yapısı güncellendi") + ".";
             }
         }
@@ -235,7 +371,7 @@ public sealed class MainViewModel : Observable, IDisposable
     }
 
     // ---------- watching the library folder ----------
-    private FileSystemWatcher? _watcher;
+    private readonly List<FileSystemWatcher> _watchers = new();
     private Timer? _debounce;
     private bool _scanPending;
 
@@ -249,34 +385,39 @@ public sealed class MainViewModel : Observable, IDisposable
 
     private void StartWatching()
     {
-        _watcher?.Dispose();
-        _watcher = null;
-        if (!WatchFolder || !Directory.Exists(LibraryRoot)) return;
-        try
+        foreach (var w in _watchers) w.Dispose();
+        _watchers.Clear();
+        if (!WatchFolder) return;
+        foreach (var root in AllRootPaths.Where(Directory.Exists))
         {
-            _watcher = new FileSystemWatcher(LibraryRoot)
+            try
             {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite,
-                InternalBufferSize = 64 * 1024,
-            };
-            FileSystemEventHandler onChange = (_, e) => { if (Relevant(e.FullPath)) Kick(); };
-            _watcher.Created += onChange;
-            _watcher.Deleted += onChange;
-            _watcher.Changed += onChange;
-            _watcher.Renamed += (_, e) => { if (Relevant(e.FullPath) || Relevant(e.OldFullPath)) Kick(); };
-            _watcher.Error += (_, _) => Kick(); // too many changes at once: just rescan
-            _watcher.EnableRaisingEvents = true;
+                var w = new FileSystemWatcher(root)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite,
+                    InternalBufferSize = 64 * 1024,
+                };
+                FileSystemEventHandler onChange = (_, e) => { if (Relevant(e.FullPath)) Kick(); };
+                w.Created += onChange;
+                w.Deleted += onChange;
+                w.Changed += onChange;
+                w.Renamed += (_, e) => { if (Relevant(e.FullPath) || Relevant(e.OldFullPath)) Kick(); };
+                w.Error += (_, _) => Kick(); // too many changes at once: just rescan
+                w.EnableRaisingEvents = true;
+                _watchers.Add(w);
+            }
+            catch (Exception ex) { App.Log(ex); }
         }
-        catch (Exception ex) { App.Log(ex); }
     }
 
-    /// <summary>Videos, shortcuts and folders matter; anything else (images, subtitles…) is ignored.</summary>
+    /// <summary>Videos, photos, shortcuts and folders matter; anything else (subtitles…) is ignored.</summary>
     private static bool Relevant(string path)
     {
         var ext = Path.GetExtension(path);
         return ext.Length == 0 // probably a folder
                || LibraryScanner.VideoExt.Contains(ext)
+               || LibraryScanner.PhotoExt.Contains(ext)
                || ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -394,7 +535,7 @@ public sealed class MainViewModel : Observable, IDisposable
     private CancellationTokenSource? _thumbCts;
     private void StartThumbnails()
     {
-        if (!_thumbs.Available) { ThumbStatus = "FFmpeg yok"; return; }
+        if (!_thumbs.Available) ThumbStatus = "FFmpeg yok: yalnızca fotoğrafların küçük resmi üretilir";
         _thumbCts?.Cancel();
         _thumbCts = new CancellationTokenSource();
         var ct = _thumbCts.Token;
@@ -427,6 +568,7 @@ public sealed class MainViewModel : Observable, IDisposable
     private bool PassesExcept(MediaItem m, BrowseDimension? skip, string[] words)
     {
         if (m.Missing) return false;
+        if (!KindMatches(m) || !InLibrary(m)) return false;
         if (m.Rating < _minRating) return false;
         foreach (var w in words)
             if (!m.SearchText.Contains(w)) return false;
@@ -648,7 +790,7 @@ public sealed class MainViewModel : Observable, IDisposable
             await _fileLock.WaitAsync();
             try
             {
-                links = await FileOps.RenameAsync(m, newBaseName, LibraryRoot, known);
+                links = await FileOps.RenameAsync(m, newBaseName, RootOf(m) ?? Path.GetDirectoryName(m.Path)!, known);
                 if (!string.Equals(oldPath, m.Path, StringComparison.Ordinal)) _db.RetargetShortcuts(oldPath, m.Path);
                 FolderRoles.Apply(m, _roles);
                 _db.SaveScanned(new[] { m });
@@ -673,18 +815,22 @@ public sealed class MainViewModel : Observable, IDisposable
     public void Play(MediaItem? m)
     {
         if (m == null) return;
-        var targets = Edit.Items.Count > 1 && Edit.Items.Contains(m) ? Edit.Items.ToList() : new List<MediaItem> { m };
+        var all = Edit.Items.Count > 1 && Edit.Items.Contains(m) ? Edit.Items.ToList() : new List<MediaItem> { m };
+        // The clicked kind decides the program: videos -> video player, photos -> photo viewer.
+        var targets = all.Where(t => t.IsPhoto == m.IsPhoto).ToList();
+        var program = m.IsPhoto ? PhotoViewerPath : PlayerPath;
+        var noun = m.IsPhoto ? "fotoğraf" : "video";
         try
         {
-            if (!string.IsNullOrWhiteSpace(PlayerPath) && File.Exists(PlayerPath))
+            if (!string.IsNullOrWhiteSpace(program) && File.Exists(program))
             {
-                var psi = new ProcessStartInfo(PlayerPath) { UseShellExecute = false };
+                var psi = new ProcessStartInfo(program) { UseShellExecute = false };
                 foreach (var t in targets) psi.ArgumentList.Add(t.Path);
                 Process.Start(psi);
             }
             else
             {
-                if (targets.Count > 1) Status = "Birden fazla video için Ayarlar'dan bir oynatıcı seçin; ilki açılıyor.";
+                if (targets.Count > 1) Status = $"Birden fazla {noun} için Ayarlar'dan bir program seçin; ilki açılıyor.";
                 Process.Start(new ProcessStartInfo(targets[0].Path) { UseShellExecute = true });
                 targets = new List<MediaItem> { targets[0] };
             }
@@ -704,7 +850,7 @@ public sealed class MainViewModel : Observable, IDisposable
     {
         if (Edit.IsDirty) SaveEdit();
         _closing = true;
-        _watcher?.Dispose();
+        foreach (var w in _watchers) w.Dispose();
         _debounce?.Dispose();
         _work?.Cancel();
         _thumbCts?.Cancel();

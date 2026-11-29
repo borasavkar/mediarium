@@ -67,8 +67,8 @@ public sealed class ThumbnailService
     public async Task RunAsync(IReadOnlyList<MediaItem> items, Func<MediaItem?> nextPriority,
         Action<MediaItem> onDone, IProgress<(int done, int total)>? progress, CancellationToken ct)
     {
-        if (!Available) return;
-        var queue = new Queue<MediaItem>(items.Where(i => i.ThumbState == 0 && !i.Missing && i.Id > 0));
+        // Without FFmpeg only pictures can get thumbnails.
+        var queue = new Queue<MediaItem>(items.Where(i => i.ThumbState == 0 && !i.Missing && i.Id > 0 && (Available || i.Kind == MediaKind.Photo)));
         int total = queue.Count, done = 0;
         var gate = new object();
         var claimed = new HashSet<long>();
@@ -110,9 +110,19 @@ public sealed class ThumbnailService
         {
             if (m.Kind == MediaKind.Photo)
             {
-                await RunAsync(FfmpegPath!, ct, "-hide_banner", "-loglevel", "error", "-i", m.Path,
-                    "-frames:v", "1", "-vf", "scale=320:-2:flags=bilinear,format=yuvj420p", "-q:v", "4", "-y", ThumbPath(m));
+                // Pictures: Windows' own decoder (fast, upright). FFmpeg only if Windows can't read the format.
+                try
+                {
+                    (m.Width, m.Height) = PhotoImaging.Size(m.Path);
+                    PhotoImaging.SaveJpeg(PhotoImaging.Load(m.Path, 400), ThumbPath(m));
+                }
+                catch when (FfmpegPath != null)
+                {
+                    await RunAsync(FfmpegPath, ct, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", m.Path,
+                        "-frames:v", "1", "-vf", "scale=400:-2:flags=bilinear,format=yuvj420p", "-q:v", "4", "-y", ThumbPath(m));
+                }
             }
+            else if (FfmpegPath == null) return; // no FFmpeg: videos keep waiting
             else
             {
                 if (FfprobePath != null && m.Duration <= 0)
