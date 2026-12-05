@@ -11,6 +11,7 @@ public sealed record ScanResult(int Total, int Added, int Changed, int Missing, 
     public int Restored { get; init; }
     public int Videos { get; init; }
     public int Photos { get; init; }
+    public int Songs { get; init; }
     /// <summary>Cover pictures found (front.jpg, cover.jpg…), used for the videos next to them.</summary>
     public int Covers { get; init; }
 
@@ -18,7 +19,7 @@ public sealed record ScanResult(int Total, int Added, int Changed, int Missing, 
     public ScanResult Merge(ScanResult o) => new(Total + o.Total, Added + o.Added, Changed + o.Changed, Missing + o.Missing,
         Relinked + o.Relinked, Shortcuts + o.Shortcuts, Links.Concat(o.Links).ToList(), Dirty.Concat(o.Dirty).ToList())
     {
-        Restored = Restored + o.Restored, Videos = Videos + o.Videos, Photos = Photos + o.Photos, Covers = Covers + o.Covers,
+        Restored = Restored + o.Restored, Videos = Videos + o.Videos, Photos = Photos + o.Photos, Songs = Songs + o.Songs, Covers = Covers + o.Covers,
     };
 }
 
@@ -31,15 +32,20 @@ public static class LibraryScanner
         { ".mp4", ".mkv", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".mpg", ".mpeg", ".ts", ".flv" };
     public static readonly HashSet<string> PhotoExt = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif", ".tif", ".tiff" };
+    public static readonly HashSet<string> AudioExt = new(StringComparer.OrdinalIgnoreCase)
+        { ".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".wma", ".aac", ".aif", ".aiff", ".ape", ".wv", ".alac", ".mka" };
 
-    /// <summary>Pictures with these names are a folder's cover art (DVD/scene covers), not photos. Earlier = preferred.</summary>
+    public static MediaKind KindOf(string ext) =>
+        VideoExt.Contains(ext) ? MediaKind.Video : AudioExt.Contains(ext) ? MediaKind.Audio : MediaKind.Photo;
+
+    /// <summary>Pictures with these names are a folder's cover art (DVD/scene/album covers), not photos. Earlier = preferred.</summary>
     private static readonly string[] CoverNames = { "front", "cover", "folder", "poster", "back" };
 
     public static bool IsCoverName(string path) =>
         CoverNames.Contains(Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase);
 
     public static ScanResult Scan(string root, List<MediaItem> library, IReadOnlyDictionary<string, FolderRole> roles,
-        bool includeVideos, bool includePhotos, IProgress<string>? progress, CancellationToken ct)
+        bool includeVideos, bool includePhotos, bool includeAudio, IProgress<string>? progress, CancellationToken ct)
     {
         root = Path.GetFullPath(root).TrimEnd('\\');
         var opts = new EnumerationOptions
@@ -62,7 +68,8 @@ public static class LibraryScanner
                 var dir = Path.GetDirectoryName(path)!;
                 if (!covers.TryGetValue(dir, out var cur) || CoverRank(path) < CoverRank(cur)) covers[dir] = path;
             }
-            else if ((includeVideos && VideoExt.Contains(ext)) || (includePhotos && PhotoExt.Contains(ext))) media.Add(new FileInfo(path));
+            else if ((includeVideos && VideoExt.Contains(ext)) || (includePhotos && PhotoExt.Contains(ext))
+                     || (includeAudio && AudioExt.Contains(ext))) media.Add(new FileInfo(path));
             else if (ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase)) links.Add(path);
             if (++seen % 500 == 0) progress?.Report($"Dosyalar listeleniyor… {seen:N0}");
         }
@@ -128,7 +135,7 @@ public static class LibraryScanner
                 item = new MediaItem
                 {
                     Path = fi.FullName, Size = fi.Length, Modified = mtime, Added = DateTime.UtcNow,
-                    Kind = VideoExt.Contains(fi.Extension) ? MediaKind.Video : MediaKind.Photo,
+                    Kind = KindOf(fi.Extension),
                 };
                 library.Add(item);
                 byPath[item.Path] = item;
@@ -157,7 +164,7 @@ public static class LibraryScanner
                     AddSegments(item, r == "." ? "" : r, true);
                 }
             }
-            item.CoverPath = item.Kind == MediaKind.Video && covers.TryGetValue(fi.DirectoryName!, out var cover) ? cover : null;
+            item.CoverPath = item.Kind != MediaKind.Photo && covers.TryGetValue(fi.DirectoryName!, out var cover) ? cover : null;
             FolderRoles.Apply(item, roles);
             found.Add(item);
             if (before == null || before != Signature(item)) dirty.Add(item);
@@ -167,7 +174,7 @@ public static class LibraryScanner
         foreach (var m in library)
             // Only the kinds this folder was scanned for: photos in a video-only folder are not "missing", just not listed.
             if (!found.Contains(m) && m.Path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)
-                && (m.Kind == MediaKind.Photo ? includePhotos : includeVideos))
+                && m.Kind switch { MediaKind.Photo => includePhotos, MediaKind.Audio => includeAudio, _ => includeVideos })
             {
                 if (!m.Missing) { missing++; dirty.Add(m); }
                 m.Missing = true;
@@ -178,6 +185,7 @@ public static class LibraryScanner
             Restored = restored,
             Videos = media.Count(f => VideoExt.Contains(f.Extension)),
             Photos = media.Count(f => PhotoExt.Contains(f.Extension)),
+            Songs = media.Count(f => AudioExt.Contains(f.Extension)),
             Covers = covers.Count,
         };
     }

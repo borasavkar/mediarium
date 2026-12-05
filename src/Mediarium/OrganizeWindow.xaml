@@ -1,0 +1,101 @@
+<Window x:Class="Mediarium.OrganizeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Klasörleri düzenle" Icon="/Mediarium.ico" Width="1000" Height="680" MinWidth="700" MinHeight="420"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource Panel}" FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <Style x:Key="Cell" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="16">
+        <!-- templates -->
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="Klasör düzeni" FontWeight="SemiBold"/>
+            <TextBlock Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,8"
+                       Text="Kullanılabilenler: {Sanatçı} {Albüm} {Tür} {Grup} {Yıl} {Başlık} {Parça} {Dosya}. Boş kalan parçalar atlanır (sanatçısı ya da albümü olmayan şarkılar &quot;Bilinmeyen…&quot; klasörüne gider); son parça dosyanın adıdır. Her dosya kendi kütüphane klasörünün içinde yerleştirilir."/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition/>
+                    <RowDefinition/>
+                    <RowDefinition/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="Videolar:" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                <TextBox x:Name="VideoTemplateBox" Grid.Column="1" Margin="0,0,0,6"/>
+                <TextBlock Grid.Row="1" Text="Fotoğraflar:" VerticalAlignment="Center" Margin="0,0,8,6"/>
+                <TextBox x:Name="PhotoTemplateBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,6"/>
+                <TextBlock Grid.Row="2" Text="Müzik:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBox x:Name="MusicTemplateBox" Grid.Row="2" Grid.Column="1"/>
+                <Button Grid.Column="2" Grid.RowSpan="3" Content="Önizlemeyi yenile" Margin="8,0,0,0" Click="Refresh_Click"/>
+            </Grid>
+            <TextBlock x:Name="Summary" FontWeight="SemiBold" Margin="0,14,0,6" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <!-- buttons -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="CloseButton" Content="Kapat" IsCancel="True"/>
+                <Button x:Name="MoveButton" Content="Taşı" Style="{StaticResource AccentButton}" Margin="8,0,0,0" Click="Move_Click"/>
+            </StackPanel>
+            <Button x:Name="UndoButton" DockPanel.Dock="Left" Content="Son düzenlemeyi geri al" Click="Undo_Click"/>
+            <TextBlock x:Name="UndoInfo" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0"
+                       TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <TextBlock DockPanel.Dock="Bottom" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
+                   Text="Taşımadan önce bu dosyaların sanatçı, tür, grup, albüm, etiket ve puan bilgileri dosyanın kendi bilgisi olarak sabitlenir; klasör adları değişse de kaybolmaz. Altyazılar (.srt, .ass…), .nfo ve şarkı sözü (.lrc) dosyaları kendi dosyasıyla birlikte taşınır; kapak resmi ve klasörün .nfo dosyası, klasördeki bütün videolar (şarkılar) başka video (şarkı) olmayan aynı klasöre gidiyorsa onlarla gider. O dosyaları gösteren kısayollar güncellenir, boşalan klasörler silinir. Hiçbir dosyanın üzerine yazılmaz; aynı ad varsa sonuna (2) eklenir."/>
+
+        <!-- preview -->
+        <DataGrid x:Name="PlanGrid" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="None"
+                  Background="{StaticResource Bg}" Foreground="{StaticResource Text}" BorderThickness="1" BorderBrush="{StaticResource Line}"
+                  RowHeight="24" AlternationCount="2" CanUserSortColumns="True"
+                  EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling">
+            <DataGrid.Resources>
+                <Style TargetType="DataGridColumnHeader">
+                    <Setter Property="Background" Value="{StaticResource Panel}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                    <Setter Property="Padding" Value="8,4"/>
+                    <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+                    <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                </Style>
+                <Style TargetType="DataGridCell">
+                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="DataGridCell">
+                                <Border Padding="6,0" Background="Transparent">
+                                    <ContentPresenter VerticalAlignment="Center"/>
+                                </Border>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+                <Style TargetType="DataGridRow">
+                    <Setter Property="Background" Value="{StaticResource Bg}"/>
+                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                    <Style.Triggers>
+                        <Trigger Property="ItemsControl.AlternationIndex" Value="1">
+                            <Setter Property="Background" Value="#232428"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter Property="Background" Value="{StaticResource AccentSoft}"/>
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.Resources>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Şu anki yer" Binding="{Binding FromRelative}" Width="*" ElementStyle="{StaticResource Cell}"/>
+                <DataGridTextColumn Header="→ Yeni yer" Binding="{Binding ToRelative}" Width="*" ElementStyle="{StaticResource Cell}"/>
+                <DataGridTextColumn Header="Yanındakiler" Binding="{Binding SideFiles.Count}" Width="90" ElementStyle="{StaticResource Cell}"/>
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</Window>

@@ -5,11 +5,16 @@ namespace Mediarium.ViewModels;
 
 public sealed class BrowseEntry : Observable
 {
-    public BrowseEntry(string name, int count, string? note)
+    public BrowseEntry(string name, int count, string? note, string? display = null)
     {
-        Name = name; Count = count; Note = note;
+        Name = name; Count = count; Note = note; DisplayName = display ?? name;
     }
+    /// <summary>The value used for filtering (<see cref="BrowseDimension.NoneKey"/> for "no value").</summary>
     public string Name { get; }
+    /// <summary>What the list shows.</summary>
+    public string DisplayName { get; }
+    /// <summary>The "(… olmayan)" entry: items with no value in this list.</summary>
+    public bool IsNone => Name == BrowseDimension.NoneKey;
     public int Count { get; }
     /// <summary>Extra text (e.g. the folder's role).</summary>
     public string? Note { get; }
@@ -22,9 +27,14 @@ public sealed class BrowseDimension : Observable
 {
     public const string FolderKey = "folder";
 
-    public BrowseDimension(string key, string title) { Key = key; Title = title; }
+    /// <summary>Selection key of the entry that matches items with no value at all.</summary>
+    public const string NoneKey = "\u0001none";
+
+    public BrowseDimension(string key, string title, string noneTitle) { Key = key; Title = title; NoneTitle = noneTitle; }
     public string Key { get; }
     public string Title { get; }
+    /// <summary>"(Sanatçısı olmayan)" and so on.</summary>
+    public string NoneTitle { get; }
     public bool IsFolder => Key == FolderKey;
 
     public HashSet<string> Selected { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -45,9 +55,13 @@ public sealed class BrowseDimension : Observable
     public bool Matches(MediaItem m)
     {
         if (Selected.Count == 0) return true;
+        var any = false;
         foreach (var v in ValuesOf(m))
+        {
+            any = true;
             if (Selected.Contains(v)) return true;
-        return false;
+        }
+        return !any && Selected.Contains(NoneKey);
     }
 
     public void SetEntries(List<BrowseEntry> entries)
@@ -62,7 +76,7 @@ public sealed class BrowseDimension : Observable
         Visible.Clear();
         var f = _filter.Trim();
         foreach (var e in _all)
-            if (f.Length == 0 || e.IsSelected || e.Name.Contains(f, StringComparison.CurrentCultureIgnoreCase))
+            if (f.Length == 0 || e.IsSelected || e.DisplayName.Contains(f, StringComparison.CurrentCultureIgnoreCase))
                 Visible.Add(e);
     }
 

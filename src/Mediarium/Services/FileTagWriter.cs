@@ -16,6 +16,10 @@ public sealed class FileTags
     public string? Camera;
     public string[] Tags = Array.Empty<string>();
     public int Rating; // 0..5 stars
+    /// <summary>Music only (read): track number, year and album artist.</summary>
+    public int Track;
+    public int Year;
+    public string[] AlbumArtists = Array.Empty<string>();
 }
 
 /// <summary>
@@ -32,10 +36,15 @@ public static class FileTagWriter
     /// <summary>Pictures whose tags Windows can write (EXIF/XMP). Tested: JPEG.</summary>
     public static readonly HashSet<string> WritablePhotoExt = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".jpe", ".tif", ".tiff" };
 
+    /// <summary>Music files Windows has a writable property handler for.</summary>
+    public static readonly HashSet<string> WritableAudioExt = new(StringComparer.OrdinalIgnoreCase) { ".mp3", ".m4a", ".wma", ".flac" };
+
     public static bool IsPhoto(string path) => LibraryScanner.PhotoExt.Contains(Path.GetExtension(path));
+    public static bool IsAudio(string path) => LibraryScanner.AudioExt.Contains(Path.GetExtension(path));
 
     public static bool CanWrite(string path) =>
-        WritableExt.Contains(Path.GetExtension(path)) || WritablePhotoExt.Contains(Path.GetExtension(path));
+        WritableExt.Contains(Path.GetExtension(path)) || WritablePhotoExt.Contains(Path.GetExtension(path))
+        || WritableAudioExt.Contains(Path.GetExtension(path));
 
     // Property keys (propkey.h)
     private static readonly Guid FmtSummary = new("F29F85E0-4FF9-1068-AB91-08002B27B3D9");
@@ -48,6 +57,9 @@ public static class FileTagWriter
     private static PropertyKey AlbumTitle => new(FmtMusic, 4);     // System.Music.AlbumTitle ("Albüm")
     private static PropertyKey Rating => new(FmtMedia, 9);         // System.Rating         ("Derecelendirme")
     private static PropertyKey Publisher => new(FmtMedia, 30);     // System.Media.Publisher("Yayımcı")
+    private static PropertyKey TrackNumber => new(FmtMusic, 7);    // System.Music.TrackNumber ("#")
+    private static PropertyKey Year => new(FmtMusic, 5);           // System.Media.Year     ("Yıl")
+    private static PropertyKey AlbumArtist => new(FmtMusic, 13);   // System.Music.AlbumArtist ("Albüm sanatçısı")
     private static readonly Guid FmtPhoto = new("14B81DA1-0135-4D31-96D9-6CBFC9671A99");
     private static PropertyKey PeopleNames => new(new Guid("E8309B6E-084C-49B4-B1FC-90A80331B638"), 100); // System.Photo.PeopleNames ("Kişiler"), read-only for Windows: written by PhotoPeople
     private static PropertyKey DateTaken => new(FmtPhoto, 36867);  // System.Photo.DateTaken ("Çekim tarihi")
@@ -88,10 +100,19 @@ public static class FileTagWriter
             SetVector(store, Artist, t.Artists);
             // MP4 holds a single genre; Windows rejects the save if given several, so join them.
             SetVector(store, Genre, t.Genres.Length > 1 ? new[] { string.Join("; ", t.Genres) } : t.Genres);
-            SetString(store, Publisher, t.Group);
             SetString(store, AlbumTitle, t.Album);
-            SetVector(store, Keywords, t.Tags);
             SetUInt(store, Rating, StarsToWindows(t.Rating));
+            if (IsAudio(path))
+            {
+                // Not every music format has a place for these; the values stay in the app anyway.
+                try { SetString(store, Publisher, t.Group); } catch (COMException) { }
+                try { SetVector(store, Keywords, t.Tags); } catch (COMException) { }
+            }
+            else
+            {
+                SetString(store, Publisher, t.Group);
+                SetVector(store, Keywords, t.Tags);
+            }
             hr = store.Commit();
             if (hr != 0) throw new IOException($"Windows bilgileri dosyaya kaydedemedi (0x{hr:X8}).");
         }
@@ -139,6 +160,12 @@ public static class FileTagWriter
                 Tags = GetVector(store, Keywords),
             };
             r.Rating = StarsFromWindows(GetUInt(store, Rating));
+            if (IsAudio(path))
+            {
+                r.Track = (int)GetUInt(store, TrackNumber);
+                r.Year = (int)GetUInt(store, Year);
+                r.AlbumArtists = GetVector(store, AlbumArtist);
+            }
             return r;
         }
         finally { Marshal.ReleaseComObject(store); }

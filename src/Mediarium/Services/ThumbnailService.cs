@@ -67,8 +67,9 @@ public sealed class ThumbnailService
     public async Task RunAsync(IReadOnlyList<MediaItem> items, Func<MediaItem?> nextPriority,
         Action<MediaItem> onDone, IProgress<(int done, int total)>? progress, CancellationToken ct)
     {
-        // Without FFmpeg only pictures can get thumbnails.
-        var queue = new Queue<MediaItem>(items.Where(i => i.ThumbState == 0 && !i.Missing && i.Id > 0 && (Available || i.Kind == MediaKind.Photo)));
+        // Without FFmpeg only pictures (and songs with a cover picture in their folder) can get thumbnails.
+        var queue = new Queue<MediaItem>(items.Where(i => i.ThumbState == 0 && !i.Missing && i.Id > 0
+            && (Available || i.Kind == MediaKind.Photo || (i.Kind == MediaKind.Audio && i.CoverPath != null))));
         int total = queue.Count, done = 0;
         var gate = new object();
         var claimed = new HashSet<long>();
@@ -121,6 +122,23 @@ public sealed class ThumbnailService
                     await RunAsync(FfmpegPath, ct, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", m.Path,
                         "-frames:v", "1", "-vf", "scale=400:-2:flags=bilinear,format=yuvj420p", "-q:v", "4", "-y", ThumbPath(m));
                 }
+            }
+            else if (m.Kind == MediaKind.Audio)
+            {
+                if (FfprobePath != null && m.Duration <= 0)
+                {
+                    var o = await RunAsync(FfprobePath, ct, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1", m.Path);
+                    foreach (var line in o.Split('\n', StringSplitOptions.TrimEntries))
+                        if (line.StartsWith("duration=") && double.TryParse(line[9..], NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
+                            m.Duration = d;
+                }
+                // The cover picture inside the song; otherwise the album's folder.jpg / cover.jpg.
+                var outFile = ThumbPath(m);
+                if (FfmpegPath != null)
+                    await RunAsync(FfmpegPath, ct, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", m.Path,
+                        "-an", "-sn", "-frames:v", "1", "-vf", "scale=400:-2:flags=bicubic,format=yuvj420p", "-q:v", "4", "-y", outFile);
+                if (!File.Exists(outFile) && m.CoverPath != null && File.Exists(m.CoverPath))
+                    PhotoImaging.SaveJpeg(PhotoImaging.Load(m.CoverPath, 400), outFile);
             }
             else if (FfmpegPath == null) return; // no FFmpeg: videos keep waiting
             else

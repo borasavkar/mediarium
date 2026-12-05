@@ -25,6 +25,13 @@ public partial class SettingsWindow : Window
         };
     }
 
+    private void Link_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
+        catch { }
+        e.Handled = true;
+    }
+
     private void BrowsePlayer_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFileDialog { Title = "Oynatıcı programı seçin", Filter = "Programlar (*.exe)|*.exe" };
@@ -41,8 +48,22 @@ public partial class SettingsWindow : Window
 
     private void ClearViewer_Click(object sender, RoutedEventArgs e) => _vm.PhotoViewerPath = "";
 
+    private void BrowseMusicPlayer_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog { Title = "Müzik çalar programını seçin", Filter = "Programlar (*.exe)|*.exe" };
+        if (dlg.ShowDialog(this) == true) _vm.MusicPlayerPath = dlg.FileName;
+    }
+
+    private void ClearMusicPlayer_Click(object sender, RoutedEventArgs e) => _vm.MusicPlayerPath = "";
+
     private void AddVideoRoot_Click(object sender, RoutedEventArgs e) => MainWindow.AddFolder(this, _vm, Models.MediaKind.Video);
     private void AddPhotoRoot_Click(object sender, RoutedEventArgs e) => MainWindow.AddFolder(this, _vm, Models.MediaKind.Photo);
+    private void AddMusicRoot_Click(object sender, RoutedEventArgs e) => MainWindow.AddFolder(this, _vm, Models.MediaKind.Audio);
+
+    private void RemoveMusicRoot_Click(object sender, RoutedEventArgs e)
+    {
+        if (MusicRootsList.SelectedItem is string root) _vm.RemoveLibraryRoot(root, Models.MediaKind.Audio);
+    }
 
     private void RemoveVideoRoot_Click(object sender, RoutedEventArgs e)
     {

@@ -22,6 +22,54 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <!-- What a "(çeşitli)" field is made of: shown beside the box (not over the other fields) while it has the keyboard. -->
+        <DataTemplate x:Key="MixedValuesTemplate">
+            <Border Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4"
+                    Padding="10,8">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Count}" Value="0">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <TextBlock Text="Seçili dosyalarda olanlar" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,0,0,4"/>
+                    <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,1">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Value}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Value}">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsEmpty}" Value="True">
+                                                            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                                                            <Setter Property="FontStyle" Value="Italic"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Grid.Column="1" Text="{Binding CountText}" Foreground="{StaticResource Muted}" Margin="10,0,0,0"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                    <TextBlock Text="Buraya bir şey yazarsanız, seçili dosyaların hepsinde bu alan yazdığınızla değişir."
+                               Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding FocusSearchCommand, RelativeSource={RelativeSource AncestorType=Window}}"/>
@@ -37,14 +85,15 @@
 
         <!-- ===== toolbar ===== -->
         <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,8">
-            <DockPanel LastChildFill="False">
+            <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
                     <Button x:Name="AddFolderButton" Content="📁 Klasör ekle ▾" Click="ChooseLibrary_Click"
-                            ToolTip="Kütüphaneye video ya da fotoğraf klasörü ekle. Klasörleri Ayarlar'dan görebilir, çıkarabilirsiniz.">
+                            ToolTip="Kütüphaneye video, fotoğraf ya da müzik klasörü ekle. Klasörleri Ayarlar'dan görebilir, çıkarabilirsiniz.">
                         <Button.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="🎬 Video klasörü ekle…" Click="AddVideoFolder_Click"/>
                                 <MenuItem Header="🖼 Fotoğraf klasörü ekle…" Click="AddPhotoFolder_Click"/>
+                                <MenuItem Header="🎵 Müzik klasörü ekle…" Click="AddMusicFolder_Click"/>
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
@@ -54,12 +103,15 @@
                             ToolTip="Kütüphane klasörlerini tara (F5). Dosyalara dokunulmaz, yalnızca okunur."/>
                     <Button Content="Durdur" Command="{Binding StopCommand}" Margin="6,0,0,0"
                             Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}"/>
-                    <!-- Video / Photo / All -->
+                    <Button Content="🗂 Düzenle…" Margin="6,0,0,0" Click="Organize_Click"
+                            ToolTip="Listede görünen dosyaları iTunes gibi klasörlerine yerleştir (önce önizleme gösterilir)"/>
+                    <!-- Video / Photo / Music / All -->
                     <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5"
                             Margin="16,0,0,0" Padding="3,3,3,0" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton Style="{StaticResource TabRadio}" GroupName="kind" Content="🎬 Video" IsChecked="{Binding ShowVideos}"/>
                             <RadioButton Style="{StaticResource TabRadio}" GroupName="kind" Content="🖼 Fotoğraf" IsChecked="{Binding ShowPhotos}"/>
+                            <RadioButton Style="{StaticResource TabRadio}" GroupName="kind" Content="🎵 Müzik" IsChecked="{Binding ShowAudio}"/>
                             <RadioButton Style="{StaticResource TabRadio}" GroupName="kind" Content="Hepsi" IsChecked="{Binding ShowAll}"/>
                         </StackPanel>
                     </Border>
@@ -94,7 +146,8 @@
                     <Button Content="⚙ Ayarlar" Margin="14,0,0,0" Click="Settings_Click"/>
                 </StackPanel>
 
-                <Grid Width="320" Margin="18,0,0,0">
+                <!-- the search box takes what is left (up to 320), so the buttons stay visible in a narrower window -->
+                <Grid MaxWidth="320" MinWidth="110" HorizontalAlignment="Left" Margin="18,0,0,0">
                     <TextBox x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=250}"
                              ToolTip="Ara (Ctrl+F): başlık, dosya adı, klasör, sanatçı, tür, etiket"/>
                     <TextBlock Text="🔍 Ara…" Foreground="{StaticResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False">
@@ -166,7 +219,18 @@
                                 <TextBlock Text="✓" Foreground="{StaticResource Accent}" FontWeight="Bold"
                                            Visibility="{Binding IsSelected, Converter={StaticResource BoolVis}}"/>
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsNone}" Value="True">
+                                                        <Setter Property="FontStyle" Value="Italic"/>
+                                                        <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                     <TextBlock Text="{Binding Note}" FontSize="10" Foreground="{StaticResource Muted}">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
@@ -208,6 +272,9 @@
                     <DataTemplate DataType="{x:Type m:MediaItem}">
                         <StackPanel Width="220" ToolTip="{Binding Path}">
                             <Grid Height="124" Background="#111214">
+                                <!-- a song without a cover picture -->
+                                <TextBlock Text="♪" FontSize="54" Foreground="#3A3C42" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding IsAudio, Converter={StaticResource BoolVis}}"/>
                                 <Image Source="{Binding Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="#B0000000" CornerRadius="3"
                                         Padding="4,1" Margin="4">
@@ -290,6 +357,8 @@
                     <DataGridTextColumn Header="Tür" SortMemberPath="Tür" Binding="{Binding Genres}" Width="*" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Grup" SortMemberPath="Grup" Binding="{Binding Groups}" Width="*" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Albüm" SortMemberPath="Albüm" Binding="{Binding Albums}" Width="*" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="#" SortMemberPath="Parça" Binding="{Binding TrackText}" Width="36" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Yıl" SortMemberPath="Yıl" Binding="{Binding YearText}" Width="50" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Etiket" SortMemberPath="Etiket" Binding="{Binding Tags}" Width="*" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTemplateColumn Header="Puan" SortMemberPath="Puan" Width="90">
                         <DataGridTemplateColumn.CellTemplate>
@@ -318,14 +387,19 @@
                             <Style TargetType="Grid">
                                 <Setter Property="Height" Value="170"/>
                                 <Style.Triggers>
-                                    <!-- photos get a bigger preview -->
+                                    <!-- photos get a bigger preview, album covers a square one -->
                                     <DataTrigger Binding="{Binding First.IsPhoto}" Value="True">
                                         <Setter Property="Height" Value="300"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding First.IsAudio}" Value="True">
+                                        <Setter Property="Height" Value="240"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Grid.Style>
-                        <Image Source="{Binding First.Thumbnail}" Stretch="Uniform"/>
+                        <TextBlock Text="♪" FontSize="90" Foreground="#3A3C42" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="{Binding First.IsAudio, Converter={StaticResource BoolVis}, FallbackValue=Collapsed}"/>
+                        <Image Source="{Binding First.Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                         <Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                     </Grid>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
@@ -367,15 +441,35 @@
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
-                        <TextBox Text="{Binding Artist, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <TextBox x:Name="ArtistBox" Text="{Binding Artist, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <Popup PlacementTarget="{Binding ElementName=ArtistBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
+                               Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=ArtistBox, Mode=OneWay}">
+                            <ContentControl Content="{Binding ArtistValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
+                        </Popup>
                         <TextBlock Text="Tür" Foreground="{StaticResource Muted}" FontSize="11"/>
-                        <TextBox Text="{Binding Genre, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <TextBox x:Name="GenreBox" Text="{Binding Genre, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <Popup PlacementTarget="{Binding ElementName=GenreBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
+                               Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=GenreBox, Mode=OneWay}">
+                            <ContentControl Content="{Binding GenreValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
+                        </Popup>
                         <TextBlock Text="Grup" Foreground="{StaticResource Muted}" FontSize="11"/>
-                        <TextBox Text="{Binding Group, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <TextBox x:Name="GroupBox" Text="{Binding Group, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <Popup PlacementTarget="{Binding ElementName=GroupBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
+                               Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=GroupBox, Mode=OneWay}">
+                            <ContentControl Content="{Binding GroupValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
+                        </Popup>
                         <TextBlock Text="Albüm" Foreground="{StaticResource Muted}" FontSize="11"/>
-                        <TextBox Text="{Binding Album, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <TextBox x:Name="AlbumBox" Text="{Binding Album, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <Popup PlacementTarget="{Binding ElementName=AlbumBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
+                               Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=AlbumBox, Mode=OneWay}">
+                            <ContentControl Content="{Binding AlbumValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
+                        </Popup>
                         <TextBlock Text="Etiketler" Foreground="{StaticResource Muted}" FontSize="11"/>
-                        <TextBox Text="{Binding Tags, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,4"/>
+                        <TextBox x:Name="TagsBox" Text="{Binding Tags, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,4"/>
+                        <Popup PlacementTarget="{Binding ElementName=TagsBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
+                               Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=TagsBox, Mode=OneWay}">
+                            <ContentControl Content="{Binding TagValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
+                        </Popup>
                         <TextBlock Text="Birden fazla değeri noktalı virgülle ayırın: Ad 1; Ad 2" Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
                         <StackPanel Orientation="Horizontal">
@@ -393,6 +487,9 @@
                                             <DataTrigger Binding="{Binding First.IsPhoto}" Value="True">
                                                 <Setter Property="Content" Value="🖼 Aç"/>
                                             </DataTrigger>
+                                            <DataTrigger Binding="{Binding First.IsAudio}" Value="True">
+                                                <Setter Property="Content" Value="▶ Çal"/>
+                                            </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </Button.Style>
@@ -407,12 +504,25 @@
                         <TextBlock Text="{Binding First.Path}" TextWrapping="Wrap" FontSize="12" Margin="0,2,0,8"/>
                         <!-- videos -->
                         <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
-                                   Visibility="{Binding First.IsPhoto, Converter={StaticResource InverseBoolVis}}">
+                                   Visibility="{Binding First.IsVideo, Converter={StaticResource BoolVis}}">
                             <Run Text="{Binding First.DurationText, Mode=OneWay}"/>
                             <Run Text=" · "/><Run Text="{Binding First.ResolutionText, Mode=OneWay}"/>
                             <Run Text=" · "/><Run Text="{Binding First.SizeText, Mode=OneWay}"/>
                             <Run Text=" · oynatma: "/><Run Text="{Binding First.PlayCount, Mode=OneWay}"/>
                         </TextBlock>
+                        <!-- music -->
+                        <StackPanel Visibility="{Binding First.IsAudio, Converter={StaticResource BoolVis}}">
+                            <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap">
+                                <Run Text="{Binding First.DurationText, Mode=OneWay}"/>
+                                <Run Text=" · "/><Run Text="{Binding First.SizeText, Mode=OneWay}"/>
+                                <Run Text=" · "/><Run Text="{Binding First.Extension, Mode=OneWay}"/>
+                                <Run Text=" · çalma: "/><Run Text="{Binding First.PlayCount, Mode=OneWay}"/>
+                            </TextBlock>
+                            <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0">
+                                <Run Text="Parça: "/><Run Text="{Binding First.TrackInfo, Mode=OneWay}"/>
+                                <Run Text=" · Yıl: "/><Run Text="{Binding First.YearInfo, Mode=OneWay}"/>
+                            </TextBlock>
+                        </StackPanel>
                         <!-- photos -->
                         <StackPanel Visibility="{Binding First.IsPhoto, Converter={StaticResource BoolVis}}">
                             <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap">

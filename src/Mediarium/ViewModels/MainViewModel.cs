@@ -33,21 +33,23 @@ public sealed class MainViewModel : Observable, IDisposable
         foreach (var r in videoSetting != null ? Split(videoSetting) : Split(_db.GetSetting("library_roots") ?? _db.GetSetting("library_root")))
             VideoRoots.Add(r);
         foreach (var r in Split(_db.GetSetting("photo_roots"))) PhotoRoots.Add(r);
+        foreach (var r in Split(_db.GetSetting("audio_roots"))) AudioRoots.Add(r);
         _kindFilter = Enum.TryParse<KindFilter>(_db.GetSetting("kind_filter"), out var kf) ? kf : KindFilter.Video;
         _photoViewerPath = _db.GetSetting("photo_viewer_path") ?? "";
         _playerPath = _db.GetSetting("player_path") ?? "";
+        _musicPlayerPath = _db.GetSetting("music_player_path") ?? "";
         _writeFiles = _db.GetSetting("write_files") != "0"; // on unless the user turned it off
         _watch = _db.GetSetting("watch_folder") != "0";
         _thumbs = new ThumbnailService(_db, _db.GetSetting("ffmpeg_dir"));
 
         Dimensions = new List<BrowseDimension>
         {
-            new(Fields.Artist, "Sanatçı"),
-            new(Fields.Genre, "Tür"),
-            new(Fields.Group, "Grup"),
-            new(Fields.Album, "Albüm"),
-            new(Fields.Tag, "Etiket"),
-            new(BrowseDimension.FolderKey, "Klasör"),
+            new(Fields.Artist, "Sanatçı", "(Sanatçısı olmayan)"),
+            new(Fields.Genre, "Tür", "(Türü olmayan)"),
+            new(Fields.Group, "Grup", "(Grubu olmayan)"),
+            new(Fields.Album, "Albüm", "(Albümü olmayan)"),
+            new(Fields.Tag, "Etiket", "(Etiketi olmayan)"),
+            new(BrowseDimension.FolderKey, "Klasör", "(Ana klasörde olan)"),
         };
         _currentDimension = Dimensions[0];
 
@@ -67,7 +69,10 @@ public sealed class MainViewModel : Observable, IDisposable
             new("Oynatma sayısı", (s, d) => By(s, !d, m => m.PlayCount)),
             new("Tür", (s, d) => (d ? s.OrderByDescending(m => m.Genres, cmp) : s.OrderBy(m => m.Genres, cmp)).ThenBy(m => m.Title, cmp)),
             new("Grup", (s, d) => (d ? s.OrderByDescending(m => m.Groups, cmp) : s.OrderBy(m => m.Groups, cmp)).ThenBy(m => m.Title, cmp)),
-            new("Albüm", (s, d) => (d ? s.OrderByDescending(m => m.Albums, cmp) : s.OrderBy(m => m.Albums, cmp)).ThenBy(m => m.Title, cmp)),
+            // Songs of an album in track order.
+            new("Albüm", (s, d) => (d ? s.OrderByDescending(m => m.Albums, cmp) : s.OrderBy(m => m.Albums, cmp)).ThenBy(m => m.Track).ThenBy(m => m.Title, cmp)),
+            new("Parça", (s, d) => By(s, d, m => m.Track).ThenBy(m => m.Title, cmp)),
+            new("Yıl", (s, d) => By(s, !d, m => m.Year).ThenBy(m => m.Albums, cmp).ThenBy(m => m.Track)),
             new("Etiket", (s, d) => (d ? s.OrderByDescending(m => m.Tags, cmp) : s.OrderBy(m => m.Tags, cmp)).ThenBy(m => m.Title, cmp)),
             new("Çözünürlük", (s, d) => By(s, !d, m => m.Height).ThenBy(m => m.Title, cmp)),
             new("Çekim tarihi", (s, d) => By(s, !d, m => m.Taken ?? DateTime.MinValue).ThenBy(m => m.Title, cmp)),
@@ -117,39 +122,51 @@ public sealed class MainViewModel : Observable, IDisposable
     // ---------- library folders ----------
     /// <summary>Folders whose videos are in the library (pictures in them are not, except cover art).</summary>
     public System.Collections.ObjectModel.ObservableCollection<string> VideoRoots { get; } = new();
-    /// <summary>Folders whose photos are in the library. The same folder can be in both lists.</summary>
+    /// <summary>Folders whose photos are in the library. The same folder can be in several lists.</summary>
     public System.Collections.ObjectModel.ObservableCollection<string> PhotoRoots { get; } = new();
+    /// <summary>Folders whose music files are in the library.</summary>
+    public System.Collections.ObjectModel.ObservableCollection<string> AudioRoots { get; } = new();
 
-    private System.Collections.ObjectModel.ObservableCollection<string> RootsFor(MediaKind kind) =>
-        kind == MediaKind.Photo ? PhotoRoots : VideoRoots;
+    public System.Collections.ObjectModel.ObservableCollection<string> RootsFor(MediaKind kind) =>
+        kind switch { MediaKind.Photo => PhotoRoots, MediaKind.Audio => AudioRoots, _ => VideoRoots };
+
+    public static string KindNoun(MediaKind kind) =>
+        kind switch { MediaKind.Photo => "fotoğraf", MediaKind.Audio => "müzik", _ => "video" };
 
     /// <summary>Every folder to scan or watch, once.</summary>
-    public List<string> AllRootPaths => VideoRoots.Concat(PhotoRoots).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    public List<string> AllRootPaths => VideoRoots.Concat(PhotoRoots).Concat(AudioRoots).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>Short text for the toolbar.</summary>
-    public string LibraryRootsText =>
-        (VideoRoots.Count, PhotoRoots.Count) switch
+    public string LibraryRootsText
+    {
+        get
         {
-            (0, 0) => "Klasör seçilmedi",
-            (1, 0) => "Video: " + VideoRoots[0],
-            (0, 1) => "Fotoğraf: " + PhotoRoots[0],
-            var (v, p) => $"{v} video, {p} fotoğraf klasörü",
-        };
+            var lists = new[] { (MediaKind.Video, VideoRoots), (MediaKind.Photo, PhotoRoots), (MediaKind.Audio, AudioRoots) }
+                .Where(x => x.Item2.Count > 0).ToList();
+            if (lists.Count == 0) return "Klasör seçilmedi";
+            if (lists.Count == 1 && lists[0].Item2.Count == 1)
+                return lists[0].Item1 switch { MediaKind.Photo => "Fotoğraf: ", MediaKind.Audio => "Müzik: ", _ => "Video: " } + lists[0].Item2[0];
+            return string.Join(", ", lists.Select(x => $"{x.Item2.Count} {KindNoun(x.Item1)}")) + " klasörü";
+        }
+    }
 
-    public bool HasLibrary => VideoRoots.Count + PhotoRoots.Count > 0;
+    public bool HasLibrary => VideoRoots.Count + PhotoRoots.Count + AudioRoots.Count > 0;
 
     public void AddLibraryRoot(string folder, MediaKind kind)
     {
         folder = Path.GetFullPath(folder).TrimEnd('\\');
         if (folder.Length == 2) folder += "\\"; // a whole drive ("E:\")
         var list = RootsFor(kind);
-        var noun = kind == MediaKind.Photo ? "fotoğraf" : "video";
+        var noun = KindNoun(kind);
         // Already covered (same folder, or inside one that is already a folder of this kind)?
         if (list.Any(r => SameOrInside(folder, r))) { Status = $"\"{folder}\" zaten {noun} klasörü."; return; }
         // A new parent replaces the folders of the same kind inside it.
         foreach (var inner in list.Where(r => SameOrInside(r, folder)).ToList()) list.Remove(inner);
         list.Add(folder);
         SaveRoots();
+        // Show what was just added (a first music folder would otherwise sit behind "Video").
+        if (Kind != KindFilter.All)
+            Kind = kind switch { MediaKind.Photo => KindFilter.Photo, MediaKind.Audio => KindFilter.Audio, _ => KindFilter.Video };
         Status = $"\"{folder}\" {noun} klasörü olarak eklendi; taranıyor…";
         _ = ScanAsync();
     }
@@ -159,7 +176,7 @@ public sealed class MainViewModel : Observable, IDisposable
         if (!RootsFor(kind).Remove(folder)) return;
         SaveRoots();
         Refresh(); // its files are hidden, not deleted: adding the folder again brings everything back
-        var noun = kind == MediaKind.Photo ? "fotoğraf" : "video";
+        var noun = KindNoun(kind);
         Status = $"\"{folder}\" {noun} klasörlerinden çıkarıldı. Dosyalara dokunulmadı; yeniden eklerseniz bilgiler geri gelir.";
     }
 
@@ -167,7 +184,8 @@ public sealed class MainViewModel : Observable, IDisposable
     {
         _db.SetSetting("video_roots", string.Join("|", VideoRoots));
         _db.SetSetting("photo_roots", string.Join("|", PhotoRoots));
-        _videoPrefixes = _photoPrefixes = null;
+        _db.SetSetting("audio_roots", string.Join("|", AudioRoots));
+        _videoPrefixes = _photoPrefixes = _audioPrefixes = null;
         Notify(nameof(LibraryRootsText));
         Notify(nameof(HasLibrary));
         StartWatching();
@@ -180,13 +198,14 @@ public sealed class MainViewModel : Observable, IDisposable
         return p.StartsWith(r, StringComparison.OrdinalIgnoreCase);
     }
 
-    private string[]? _videoPrefixes, _photoPrefixes;
-    /// <summary>True if the file is inside a folder added for its kind (a video in a video folder, a photo in a photo folder).</summary>
+    private string[]? _videoPrefixes, _photoPrefixes, _audioPrefixes;
+    /// <summary>True if the file is inside a folder added for its kind (a video in a video folder, a photo in a photo folder…).</summary>
     private bool InLibrary(MediaItem m)
     {
         _videoPrefixes ??= VideoRoots.Select(r => r.TrimEnd('\\') + "\\").ToArray();
         _photoPrefixes ??= PhotoRoots.Select(r => r.TrimEnd('\\') + "\\").ToArray();
-        foreach (var p in m.IsPhoto ? _photoPrefixes : _videoPrefixes)
+        _audioPrefixes ??= AudioRoots.Select(r => r.TrimEnd('\\') + "\\").ToArray();
+        foreach (var p in m.Kind switch { MediaKind.Photo => _photoPrefixes, MediaKind.Audio => _audioPrefixes, _ => _videoPrefixes })
             if (m.Path.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
@@ -194,8 +213,8 @@ public sealed class MainViewModel : Observable, IDisposable
     public string? RootOf(MediaItem m) => RootsFor(m.Kind).FirstOrDefault(r => SameOrInside(m.Path, r))
                                           ?? AllRootPaths.FirstOrDefault(r => SameOrInside(m.Path, r));
 
-    // ---------- video / photo ----------
-    public enum KindFilter { Video, Photo, All }
+    // ---------- video / photo / music ----------
+    public enum KindFilter { Video, Photo, Audio, All }
 
     private KindFilter _kindFilter;
     /// <summary>Which kind of files the lists show; remembered between sessions.</summary>
@@ -206,18 +225,20 @@ public sealed class MainViewModel : Observable, IDisposable
         {
             if (!Set(ref _kindFilter, value)) return;
             _db.SetSetting("kind_filter", value.ToString());
-            Notify(nameof(ShowVideos)); Notify(nameof(ShowPhotos)); Notify(nameof(ShowAll));
+            Notify(nameof(ShowVideos)); Notify(nameof(ShowPhotos)); Notify(nameof(ShowAudio)); Notify(nameof(ShowAll));
             Refresh();
         }
     }
     public bool ShowVideos { get => _kindFilter == KindFilter.Video; set { if (value) Kind = KindFilter.Video; } }
     public bool ShowPhotos { get => _kindFilter == KindFilter.Photo; set { if (value) Kind = KindFilter.Photo; } }
+    public bool ShowAudio { get => _kindFilter == KindFilter.Audio; set { if (value) Kind = KindFilter.Audio; } }
     public bool ShowAll { get => _kindFilter == KindFilter.All; set { if (value) Kind = KindFilter.All; } }
 
     private bool KindMatches(MediaItem m) => _kindFilter switch
     {
         KindFilter.Video => m.Kind == MediaKind.Video,
         KindFilter.Photo => m.Kind == MediaKind.Photo,
+        KindFilter.Audio => m.Kind == MediaKind.Audio,
         _ => true,
     };
 
@@ -227,6 +248,14 @@ public sealed class MainViewModel : Observable, IDisposable
     {
         get => _photoViewerPath;
         set { if (Set(ref _photoViewerPath, value)) _db.SetSetting("photo_viewer_path", value); }
+    }
+
+    private string _musicPlayerPath;
+    /// <summary>Empty = Windows' default program for music (several songs are opened as a playlist).</summary>
+    public string MusicPlayerPath
+    {
+        get => _musicPlayerPath;
+        set { if (Set(ref _musicPlayerPath, value)) _db.SetSetting("music_player_path", value); }
     }
 
     private string _playerPath;
@@ -259,7 +288,7 @@ public sealed class MainViewModel : Observable, IDisposable
         get
         {
             var total = _all.Count(m => !m.Missing && InLibrary(m) && KindMatches(m));
-            var noun = _kindFilter switch { KindFilter.Video => "video", KindFilter.Photo => "fotoğraf", _ => "öğe" };
+            var noun = _kindFilter switch { KindFilter.Video => "video", KindFilter.Photo => "fotoğraf", KindFilter.Audio => "şarkı", _ => "öğe" };
             return $"{Items.Count:N0} / {total:N0} {noun}";
         }
     }
@@ -310,6 +339,7 @@ public sealed class MainViewModel : Observable, IDisposable
         var roots = AllRootPaths.Where(Directory.Exists).ToList();
         var videoRoots = new HashSet<string>(VideoRoots, StringComparer.OrdinalIgnoreCase);
         var photoRoots = new HashSet<string>(PhotoRoots, StringComparer.OrdinalIgnoreCase);
+        var audioRoots = new HashSet<string>(AudioRoots, StringComparer.OrdinalIgnoreCase);
         if (roots.Count == 0) return;
         if (IsBusy) { if (auto) _scanPending = true; return; }
         _work?.Cancel();
@@ -332,7 +362,8 @@ public sealed class MainViewModel : Observable, IDisposable
                 {
                     // A folder only brings in the kind(s) it was added for.
                     var r = LibraryScanner.Scan(root, snapshot, _roles,
-                        includeVideos: videoRoots.Contains(root), includePhotos: photoRoots.Contains(root), progress, ct);
+                        includeVideos: videoRoots.Contains(root), includePhotos: photoRoots.Contains(root),
+                        includeAudio: audioRoots.Contains(root), progress, ct);
                     total = total == null ? r : total.Merge(r);
                 }
                 ((IProgress<string>)progress).Report("Veritabanına yazılıyor…");
@@ -348,7 +379,7 @@ public sealed class MainViewModel : Observable, IDisposable
                 try { Refresh(); } finally { BackgroundRefresh = false; }
             }
             if (!auto)
-                Status = $"Tarama bitti ({sw.Elapsed.TotalSeconds:0.0} sn): {result.Videos:N0} video, {result.Photos:N0} fotoğraf, {result.Added:N0} yeni, " +
+                Status = $"Tarama bitti ({sw.Elapsed.TotalSeconds:0.0} sn): {result.Videos:N0} video, {result.Photos:N0} fotoğraf, {result.Songs:N0} şarkı, {result.Added:N0} yeni, " +
                          $"{result.Changed:N0} değişmiş, {result.Relinked:N0} taşınmış, {result.Missing:N0} kayıp, " +
                          $"{result.Shortcuts:N0} dosyaya kısayol bağlı, {result.Covers:N0} kapak resmi.";
             else if (!result.NothingChanged)
@@ -418,6 +449,7 @@ public sealed class MainViewModel : Observable, IDisposable
         return ext.Length == 0 // probably a folder
                || LibraryScanner.VideoExt.Contains(ext)
                || LibraryScanner.PhotoExt.Contains(ext)
+               || LibraryScanner.AudioExt.Contains(ext)
                || ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -528,9 +560,22 @@ public sealed class MainViewModel : Observable, IDisposable
     public bool ComesFromFiles(string field, string value) =>
         _all.Any(m => m.FileValues.TryGetValue(field, out var l) && l.Contains(value, StringComparer.OrdinalIgnoreCase));
 
-    public string MkvStatus => MkvTagWriter.Available
-        ? $"MKVToolNix: {Path.GetDirectoryName(MkvTagWriter.PropEdit)}"
-        : "MKVToolNix bulunamadı — MKV dosyalarına bilgi yazılamaz (okuma FFmpeg ile yapılır).";
+    public string MkvStatus => MkvTagWriter.UsesInstalled
+        ? $"MKVToolNix: bilgisayarınızda kurulu olan kullanılıyor ({MkvTagWriter.InstalledDir})."
+        : MkvTagWriter.Available
+            ? "MKVToolNix: Mediarium'un içindeki kopya kullanılıyor; ayrıca kurmanız gerekmez."
+            : "MKVToolNix bulunamadı — MKV dosyalarına bilgi yazılamaz (okuma FFmpeg ile yapılır).";
+
+    public bool UsesBundledMkv => !MkvTagWriter.UsesInstalled && MkvTagWriter.Available;
+
+    public IcarosCheck.State IcarosState => IcarosCheck.Get();
+    public string IcarosStatus => IcarosState switch
+    {
+        IcarosCheck.State.Active => "Icaros: kurulu ✓ — Windows Gezgini MKV dosyalarının puanını ve bilgilerini gösterir.",
+        IcarosCheck.State.InstalledNotForMkv => "Icaros: kurulu, ama MKV dosyaları için açık değil. Icaros'un ayar programından (IcarosConfig) MKV için açılabilir.",
+        _ => "Icaros: kurulu değil. Gezgin'de MKV dosyalarının yıldızlarını görmek isterseniz bu ücretsiz eklentiyi kurabilirsiniz (Mediarium onsuz da çalışır).",
+    };
+    public bool IcarosMissing => IcarosState == IcarosCheck.State.NotInstalled;
 
     private CancellationTokenSource? _thumbCts;
     private void StartThumbnails()
@@ -587,16 +632,27 @@ public sealed class MainViewModel : Observable, IDisposable
         foreach (var d in Dimensions)
         {
             var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            int none = 0;
             foreach (var m in _all)
             {
                 if (!PassesExcept(m, d, words)) continue;
+                var any = false;
                 foreach (var v in d.ValuesOf(m))
+                {
+                    any = true;
                     counts[v] = counts.TryGetValue(v, out var c) ? c + 1 : 1;
+                }
+                if (!any) none++;
             }
-            foreach (var s in d.Selected) counts.TryAdd(s, 0);
+            foreach (var s in d.Selected) if (s != BrowseDimension.NoneKey) counts.TryAdd(s, 0);
             var cmp = NaturalComparer.Instance;
-            d.SetEntries(counts.OrderBy(kv => kv.Key, cmp)
-                .Select(kv => new BrowseEntry(kv.Key, kv.Value, d.IsFolder ? RoleNote(kv.Key) : null)).ToList());
+            var entries = new List<BrowseEntry>();
+            // "(Sanatçısı olmayan)" first, so files with missing information are easy to find.
+            if (none > 0 || d.Selected.Contains(BrowseDimension.NoneKey))
+                entries.Add(new BrowseEntry(BrowseDimension.NoneKey, none, null, d.NoneTitle));
+            entries.AddRange(counts.OrderBy(kv => kv.Key, cmp)
+                .Select(kv => new BrowseEntry(kv.Key, kv.Value, d.IsFolder ? RoleNote(kv.Key) : null)));
+            d.SetEntries(entries);
             d.RaiseHeader();
         }
         Notify(nameof(CountText));
@@ -657,14 +713,40 @@ public sealed class MainViewModel : Observable, IDisposable
         Edit.Load(items);
     }
 
-    private void SaveEdit()
+    private void SaveEdit() => SaveEdit(offerMove: true);
+
+    private void SaveEdit(bool offerMove)
     {
+        // Where each file belongs before the edit; if that changes, moving it is offered (asked, never automatic).
+        var before = Edit.Items.ToDictionary(m => m, TargetOf);
         if (!Edit.Apply()) return;
         var items = Edit.Items.ToList();
         _db.SaveUserEdits(items);
         Status = $"{items.Count:N0} öğe kaydedildi.";
         Refresh();
         _ = WriteToFilesAsync(items, $"{items.Count:N0} öğe kaydedildi");
+        if (!offerMove || ConfirmMoveAfterEdit == null) return;
+        var changed = items.Where(m => before.TryGetValue(m, out var b) && !string.Equals(b, TargetOf(m), StringComparison.Ordinal)).ToList();
+        // After the current click (it may be a selection change) has finished.
+        if (changed.Count > 0)
+            _ = System.Windows.Application.Current.Dispatcher.BeginInvoke(() => OfferMove(changed), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    /// <summary>Set by the main window: shows the files that would move and returns true when the user agrees.</summary>
+    public Func<List<MovePlan>, bool>? ConfirmMoveAfterEdit { get; set; }
+
+    private string TargetOf(MediaItem m) => Organizer.RelativeTarget(m, TemplateFor(m.Kind));
+
+    public string TemplateFor(MediaKind kind) =>
+        kind switch { MediaKind.Photo => PhotoTemplate, MediaKind.Audio => MusicTemplate, _ => VideoTemplate };
+
+    private async void OfferMove(List<MediaItem> items)
+    {
+        if (_closing) return;
+        var plans = PlanOrganize(items);
+        if (plans.Count == 0 || ConfirmMoveAfterEdit?.Invoke(plans) != true) return;
+        try { await OrganizeAsync(plans); }
+        catch (Exception ex) { App.Log(ex); Status = "Taşınamadı: " + ex.Message; }
     }
 
     private void ResetEdit()
@@ -748,7 +830,7 @@ public sealed class MainViewModel : Observable, IDisposable
         if (items.Count == 0) return;
         var links = ShortcutsFor(items);
         var paths = items.Select(m => m.Path).Concat(links).ToList();
-        Status = $"{items.Count:N0} video Geri Dönüşüm Kutusu'na taşınıyor…";
+        Status = $"{items.Count:N0} dosya Geri Dönüşüm Kutusu'na taşınıyor…";
         try
         {
             HashSet<string> gone;
@@ -767,14 +849,160 @@ public sealed class MainViewModel : Observable, IDisposable
             Refresh();
             var linkCount = links.Count(gone.Contains);
             Status = deleted.Count == items.Count
-                ? $"{deleted.Count:N0} video Geri Dönüşüm Kutusu'na taşındı" + (linkCount > 0 ? $" ({linkCount:N0} kısayoluyla birlikte)." : ".")
-                : $"{deleted.Count:N0} / {items.Count:N0} video silindi; diğerleri silinemedi ya da işlem iptal edildi.";
+                ? $"{deleted.Count:N0} dosya Geri Dönüşüm Kutusu'na taşındı" + (linkCount > 0 ? $" ({linkCount:N0} kısayoluyla birlikte)." : ".")
+                : $"{deleted.Count:N0} / {items.Count:N0} dosya silindi; diğerleri silinemedi ya da işlem iptal edildi.";
         }
         catch (Exception ex)
         {
             App.Log(ex);
             Status = "Silinemedi: " + ex.Message;
         }
+    }
+
+    // ---------- organize folders (iTunes style) ----------
+    private string? _videoTemplate, _photoTemplate, _musicTemplate;
+    /// <summary>Where videos go inside their video folder, e.g. "{Sanatçı}\{Albüm}\{Başlık}".</summary>
+    public string VideoTemplate
+    {
+        get => _videoTemplate ??= _db.GetSetting("organize_video") ?? Organizer.DefaultVideoTemplate;
+        set { _videoTemplate = string.IsNullOrWhiteSpace(value) ? Organizer.DefaultVideoTemplate : value.Trim(); _db.SetSetting("organize_video", _videoTemplate); Notify(); }
+    }
+    /// <summary>Where photos go inside their photo folder, e.g. "{Yıl}\{Albüm}\{Dosya}".</summary>
+    public string PhotoTemplate
+    {
+        get => _photoTemplate ??= _db.GetSetting("organize_photo") ?? Organizer.DefaultPhotoTemplate;
+        set { _photoTemplate = string.IsNullOrWhiteSpace(value) ? Organizer.DefaultPhotoTemplate : value.Trim(); _db.SetSetting("organize_photo", _photoTemplate); Notify(); }
+    }
+
+    /// <summary>Where songs go inside their music folder, e.g. "{Sanatçı}\{Albüm}\{Parça} {Başlık}".</summary>
+    public string MusicTemplate
+    {
+        get => _musicTemplate ??= _db.GetSetting("organize_audio") ?? Organizer.DefaultMusicTemplate;
+        set { _musicTemplate = string.IsNullOrWhiteSpace(value) ? Organizer.DefaultMusicTemplate : value.Trim(); _db.SetSetting("organize_audio", _musicTemplate); Notify(); }
+    }
+
+    /// <summary>Works out where the given files belong. Nothing is moved.</summary>
+    public List<MovePlan> PlanOrganize(IEnumerable<MediaItem> items) =>
+        Organizer.Plan(items, m => RootsFor(m.Kind).FirstOrDefault(r => SameOrInside(m.Path, r)), m => TemplateFor(m.Kind));
+
+    public IReadOnlyList<MediaItem> VisibleItems => Items;
+
+    /// <summary>
+    /// Moves the files of the plan. Their current artist/genre/group/album/tags and rating are first fixed
+    /// as the file's own values, so nothing changes when the folder names (which some of it came from) change.
+    /// </summary>
+    public async Task<string> OrganizeAsync(List<MovePlan> plans)
+    {
+        if (plans.Count == 0) return "Taşınacak dosya yok.";
+        var items = plans.Select(p => p.Item).ToList();
+        foreach (var m in items)
+        {
+            var values = Fields.All.ToDictionary(f => f, f => m.Get(f).ToList());
+            foreach (var f in Fields.All)
+                if (m.UserFields.Add(f)) m.UserValues[f] = values[f];
+            if (m.RatingFrom != RatingSource.User && m.Rating > 0) m.RatingFrom = RatingSource.User;
+        }
+        _db.SaveUserEdits(items);
+
+        await _fileLock.WaitAsync();
+        List<MoveRecord> done; List<string> errors;
+        try
+        {
+            var progress = new Progress<string>(s => Status = s);
+            (done, errors) = await FileOps.RunAsync(() => Organizer.Execute(plans, p => _db.ShortcutsTo(p), progress));
+            foreach (var r in done.Where(r => r.Kind == "file"))
+            {
+                var m = items.First(i => i.Id == r.MediaId);
+                ApplyNewPath(m, r.NewPath);
+                _db.RetargetShortcuts(r.OldPath, r.NewPath);
+            }
+            _db.SaveScanned(items);
+            if (done.Count > 0) _db.SaveMoveBatch(done);
+        }
+        finally { _fileLock.Release(); }
+
+        Refresh();
+        ReloadSelection();
+        Kick(); // rescan: folder lists, covers and shortcut folders follow the new places
+        Notify(nameof(UndoText));
+        var moved = done.Count(r => r.Kind == "file");
+        var side = done.Count(r => r.Kind == "side");
+        var msg = $"{moved:N0} dosya yeni yerine taşındı" + (side > 0 ? $" (yanlarında {side:N0} altyazı/kapak dosyası)" : "") + ".";
+        if (errors.Count > 0)
+        {
+            foreach (var e in errors) App.Log(new IOException(e));
+            msg += $" {errors.Count:N0} dosya taşınamadı: {errors[0]}";
+        }
+        Status = msg;
+        return msg;
+    }
+
+    /// <summary>The right-hand panel shows the moved files' new names (unless something is being typed there).</summary>
+    private void ReloadSelection()
+    {
+        if (Edit.HasItems && !Edit.IsDirty) Edit.Load(Edit.Items.ToList());
+    }
+
+    private void ApplyNewPath(MediaItem m, string path)
+    {
+        m.Path = path;
+        m.FileName = Path.GetFileName(path);
+        var root = RootOf(m);
+        var rel = root == null ? "" : Path.GetRelativePath(root, Path.GetDirectoryName(path)!);
+        m.RelativeDir = rel == "." ? "" : rel;
+        m.Notify(nameof(MediaItem.Path));
+        m.Notify(nameof(MediaItem.FileName));
+        m.RefreshComputed();
+    }
+
+    /// <summary>"Son düzenleme: 28.11 14:05, 12 dosya" or null when there is nothing to undo.</summary>
+    public string? UndoText
+    {
+        get
+        {
+            var last = _db.LastMoveBatch();
+            if (last == null) return null;
+            var files = last.Value.records.Count(r => r.Kind == "file");
+            return $"Son düzenleme: {last.Value.at.ToLocalTime():dd.MM.yyyy HH:mm}, {files:N0} dosya";
+        }
+    }
+
+    /// <summary>Puts the files of the last organize back where they were.</summary>
+    public async Task<string> UndoOrganizeAsync()
+    {
+        var last = _db.LastMoveBatch();
+        if (last == null) return "Geri alınacak bir düzenleme yok.";
+        var (batch, _, records) = last.Value;
+        await _fileLock.WaitAsync();
+        int restored; List<string> errors;
+        try
+        {
+            (restored, errors) = await FileOps.RunAsync(() => Organizer.Undo(records, AllRootPaths));
+            var byId = _all.GroupBy(m => m.Id).ToDictionary(g => g.Key, g => g.First());
+            var changed = new List<MediaItem>();
+            foreach (var r in records.Where(r => r.Kind == "file"))
+            {
+                if (!byId.TryGetValue(r.MediaId, out var m) || !File.Exists(r.OldPath)) continue;
+                ApplyNewPath(m, r.OldPath);
+                _db.RetargetShortcuts(r.NewPath, r.OldPath);
+                changed.Add(m);
+            }
+            _db.SaveScanned(changed);
+            _db.DeleteMoveBatch(batch);
+        }
+        finally { _fileLock.Release(); }
+        Refresh();
+        ReloadSelection();
+        Kick();
+        Notify(nameof(UndoText));
+        var msg = $"{restored:N0} dosya eski yerine geri taşındı.";
+        if (errors.Count > 0)
+        {
+            foreach (var e in errors) App.Log(new IOException(e));
+            msg += $" {errors.Count:N0} dosya geri taşınamadı: {errors[0]}";
+        }
+        Status = msg;
+        return msg;
     }
 
     // ---------- rename ----------
@@ -816,10 +1044,10 @@ public sealed class MainViewModel : Observable, IDisposable
     {
         if (m == null) return;
         var all = Edit.Items.Count > 1 && Edit.Items.Contains(m) ? Edit.Items.ToList() : new List<MediaItem> { m };
-        // The clicked kind decides the program: videos -> video player, photos -> photo viewer.
-        var targets = all.Where(t => t.IsPhoto == m.IsPhoto).ToList();
-        var program = m.IsPhoto ? PhotoViewerPath : PlayerPath;
-        var noun = m.IsPhoto ? "fotoğraf" : "video";
+        // The clicked kind decides the program: videos -> video player, photos -> photo viewer, music -> music player.
+        var targets = all.Where(t => t.Kind == m.Kind).ToList();
+        var program = m.Kind switch { MediaKind.Photo => PhotoViewerPath, MediaKind.Audio => MusicPlayerPath, _ => PlayerPath };
+        var noun = KindNoun(m.Kind);
         try
         {
             if (!string.IsNullOrWhiteSpace(program) && File.Exists(program))
@@ -827,6 +1055,15 @@ public sealed class MainViewModel : Observable, IDisposable
                 var psi = new ProcessStartInfo(program) { UseShellExecute = false };
                 foreach (var t in targets) psi.ArgumentList.Add(t.Path);
                 Process.Start(psi);
+            }
+            else if (m.IsAudio && targets.Count > 1)
+            {
+                // Several songs: a playlist, opened with Windows' default program for playlists.
+                var list = Path.Combine(Path.GetTempPath(), "Mediarium", "Çalma listesi.m3u8");
+                Directory.CreateDirectory(Path.GetDirectoryName(list)!);
+                File.WriteAllLines(list, new[] { "#EXTM3U" }.Concat(targets.SelectMany(t => new[]
+                    { $"#EXTINF:{(int)t.Duration},{t.Artists} - {t.Title}", t.Path })), new System.Text.UTF8Encoding(false));
+                Process.Start(new ProcessStartInfo(list) { UseShellExecute = true });
             }
             else
             {
@@ -843,12 +1080,12 @@ public sealed class MainViewModel : Observable, IDisposable
     private static void ShowInFolder(MediaItem? m)
     {
         if (m == null) return;
-        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{m.Path}\"") { UseShellExecute = false });
+        ShellSelect.Show(m.Path);
     }
 
     public void Dispose()
     {
-        if (Edit.IsDirty) SaveEdit();
+        if (Edit.IsDirty) SaveEdit(offerMove: false);
         _closing = true;
         foreach (var w in _watchers) w.Dispose();
         _debounce?.Dispose();

@@ -5,6 +5,7 @@
         MaxHeight="{x:Static SystemParameters.MaximizedPrimaryScreenHeight}"
         WindowStartupLocation="CenterOwner" Background="{StaticResource Panel}" FontFamily="Segoe UI" FontSize="13">
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolVis"/>
         <Style x:Key="RootsListStyle" TargetType="ListBox">
             <Setter Property="Height" Value="70"/>
             <Setter Property="Background" Value="#1A1B1E"/>
@@ -57,7 +58,7 @@
         </DockPanel>
 
         <TextBlock Text="Fotoğraf klasörleri" FontWeight="SemiBold" Margin="0,14,0,0"/>
-        <TextBlock Text="Bu klasörlerden yalnızca fotoğraflar alınır. Aynı klasör hem video hem fotoğraf klasörü olabilir."
+        <TextBlock Text="Bu klasörlerden yalnızca fotoğraflar alınır. Aynı klasör hem video hem fotoğraf (ya da müzik) klasörü olabilir."
                    Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"/>
         <DockPanel>
             <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0">
@@ -65,6 +66,17 @@
                 <Button Content="Çıkar" Margin="0,6,0,0" Click="RemovePhotoRoot_Click"/>
             </StackPanel>
             <ListBox x:Name="PhotoRootsList" ItemsSource="{Binding PhotoRoots}" Style="{StaticResource RootsListStyle}"/>
+        </DockPanel>
+
+        <TextBlock Text="Müzik klasörleri" FontWeight="SemiBold" Margin="0,14,0,0"/>
+        <TextBlock Text="Bu klasörlerden yalnızca ses dosyaları (MP3, M4A, FLAC, WAV, OGG, WMA…) alınır. Klasördeki folder.jpg / cover.jpg albümün kapağı sayılır."
+                   Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"/>
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0">
+                <Button Content="Ekle…" Click="AddMusicRoot_Click"/>
+                <Button Content="Çıkar" Margin="0,6,0,0" Click="RemoveMusicRoot_Click"/>
+            </StackPanel>
+            <ListBox x:Name="MusicRootsList" ItemsSource="{Binding AudioRoots}" Style="{StaticResource RootsListStyle}"/>
         </DockPanel>
 
         <TextBlock Text="Video oynatıcı" FontWeight="SemiBold" Margin="0,18,0,0"/>
@@ -85,6 +97,15 @@
             <TextBox Text="{Binding PhotoViewerPath, UpdateSourceTrigger=PropertyChanged}"/>
         </DockPanel>
 
+        <TextBlock Text="Müzik çalar" FontWeight="SemiBold" Margin="0,18,0,0"/>
+        <TextBlock Text="Boş bırakılırsa Windows'un varsayılan programı kullanılır; birden fazla şarkı seçiliyse çalma listesi olarak açılır."
+                   Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"/>
+        <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Temizle" Margin="6,0,0,0" Click="ClearMusicPlayer_Click"/>
+            <Button DockPanel.Dock="Right" Content="Seç…" Margin="6,0,0,0" Click="BrowseMusicPlayer_Click"/>
+            <TextBox Text="{Binding MusicPlayerPath, UpdateSourceTrigger=PropertyChanged}"/>
+        </DockPanel>
+
         <TextBlock Text="FFmpeg (küçük resimler için)" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock Text="{Binding FfmpegStatus}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"/>
         <StackPanel Orientation="Horizontal">
@@ -103,9 +124,20 @@
             <TextBlock Text="Puan, sanatçı, tür, grup, etiket ve başlığı dosyanın Windows özelliklerine de yaz (Özellikler &gt; Ayrıntılar)" TextWrapping="Wrap"/>
         </CheckBox>
         <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"
-                   Text="MP4, M4V, MOV ve WMV dosyalarına Windows'un kendi yöntemiyle yazılır; Gezgin'de Özellikler &gt; Ayrıntılar'da görünür (grup &quot;Yayımcı&quot;, tür &quot;Tarz&quot; olarak). MKV dosyalarına MKVToolNix ile, dosyanın kendi etiket alanına yazılır; bu alanı okuyan programlar görür, Windows Gezgini ise genelde göstermez. Dosyalarda önceden olan bilgiler (başlık hariç) tarama sırasında okunur."/>
+                   Text="MP4, M4V, MOV, WMV ile MP3, M4A, FLAC ve WMA dosyalarına Windows'un kendi yöntemiyle yazılır (MP3'te etiketlerin, FLAC'ta puan ve etiketlerin yeri yoktur; onlar yalnızca uygulamada tutulur); Gezgin'de Özellikler &gt; Ayrıntılar'da görünür (grup &quot;Yayımcı&quot;, tür &quot;Tarz&quot; olarak). MKV dosyalarına MKVToolNix ile, dosyanın kendi etiket alanına yazılır; bu alanı okuyan programlar görür. Windows Gezgini bu alanı kendiliğinden okumaz; ücretsiz Icaros eklentisi kuruluysa MKV dosyalarının puanı, sanatçısı, türü ve etiketleri Gezgin'de de görünür (yıldızları Gezgin'den değiştirmek yine de mümkün değildir). Dosyalarda önceden olan bilgiler tarama sırasında okunur (videoların başlığı hariç; şarkıların başlığı, parça numarası ve yılı da okunur)."/>
 
         <TextBlock Text="{Binding MkvStatus}" Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"/>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,2,0,0" TextWrapping="Wrap"
+                   Visibility="{Binding UsesBundledMkv, Converter={StaticResource BoolVis}}">
+            <Run Text="MKVToolNix, GPL v2 lisanslı ayrı bir programdır; kaynak kodu:"/>
+            <Hyperlink NavigateUri="https://mkvtoolnix.download/source.html" RequestNavigate="Link_RequestNavigate"
+                       Foreground="{StaticResource Accent}">mkvtoolnix.download</Hyperlink>
+        </TextBlock>
+        <TextBlock Text="{Binding IcarosStatus, Mode=OneWay}" Foreground="{StaticResource Muted}" FontSize="12" Margin="20,6,0,0" TextWrapping="Wrap"/>
+        <TextBlock FontSize="12" Margin="20,2,0,0" Visibility="{Binding IcarosMissing, Converter={StaticResource BoolVis}}">
+            <Hyperlink NavigateUri="https://github.com/Xanashi/Icaros/releases" RequestNavigate="Link_RequestNavigate"
+                       Foreground="{StaticResource Accent}">Icaros'un indirme sayfasını aç</Hyperlink>
+        </TextBlock>
 
         <TextBlock Text="Dosyalardan gelen bilgilerde gösterilmeyen değerler" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"
@@ -117,7 +149,7 @@
 
         <TextBlock Text="Veriler" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock x:Name="DataPath" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
-        <TextBlock Text="Sanatçı, puan ve etiketler bu veritabanında tutulur. Video dosyalarına yalnızca yukarıdaki seçenek açıksa ve siz bir bilgiyi değiştirdiğinizde yazılır."
+        <TextBlock Text="Sanatçı, puan ve etiketler bu veritabanında tutulur. Dosyalara yalnızca yukarıdaki seçenek açıksa ve siz bir bilgiyi değiştirdiğinizde yazılır."
                    Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
 
         <Button Content="Kapat" HorizontalAlignment="Right" Margin="0,18,0,0" Style="{StaticResource AccentButton}" IsCancel="True" IsDefault="True"/>

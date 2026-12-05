@@ -4,7 +4,7 @@ using System.Windows.Media.Imaging;
 
 namespace Mediarium.Models;
 
-public enum MediaKind { Video = 0, Photo = 1 }
+public enum MediaKind { Video = 0, Photo = 1, Audio = 2 }
 
 /// <summary>Where a rating came from. Higher value wins.</summary>
 public enum RatingSource { None = 0, Folder = 1, FileName = 2, User = 3, FileTag = 4 }
@@ -18,6 +18,11 @@ public static class Fields
     public const string Tag = "tag";
     public const string Album = "album";
     public static readonly string[] All = { Artist, Genre, Group, Album, Tag };
+
+    // Facts read from music files, kept with the other file values (not shown as browse lists).
+    public const string FileTitle = "ftitle";
+    public const string Track = "track";
+    public const string Year = "year";
 }
 
 /// <summary>A folder (or shortcut folder) the media item sits in, one entry per path segment.</summary>
@@ -58,7 +63,10 @@ public sealed class MediaItem : INotifyPropertyChanged
     private string? _title;
     public string Title
     {
-        get => string.IsNullOrWhiteSpace(_title) ? System.IO.Path.GetFileNameWithoutExtension(FileName) : _title!;
+        get => !string.IsNullOrWhiteSpace(_title) ? _title!
+            // Music: the song name stored in the file (in videos that field is mostly recorder or website junk).
+            : IsAudio && FileFact(Fields.FileTitle) is { Length: > 0 } t ? t
+            : System.IO.Path.GetFileNameWithoutExtension(FileName);
         set { _title = value; Notify(); }
     }
     public string? RawTitle => _title;
@@ -87,6 +95,18 @@ public sealed class MediaItem : INotifyPropertyChanged
     public string? CoverPath { get; set; }
 
     public bool IsPhoto => Kind == MediaKind.Photo;
+    public bool IsAudio => Kind == MediaKind.Audio;
+    public bool IsVideo => Kind == MediaKind.Video;
+
+    private string? FileFact(string key) => FileValues.TryGetValue(key, out var l) && l.Count > 0 ? l[0] : null;
+    /// <summary>Music: track number on the album (0 = unknown).</summary>
+    public int Track => int.TryParse(FileFact(Fields.Track), out var n) ? n : 0;
+    public string TrackText => Track > 0 ? Track.ToString() : "";
+    /// <summary>Music: release year stored in the file (0 = unknown).</summary>
+    public int Year => int.TryParse(FileFact(Fields.Year), out var y) ? y : 0;
+    public string YearText => Year > 0 ? Year.ToString() : "";
+    public string TrackInfo => Track > 0 ? TrackText : "bilinmiyor";
+    public string YearInfo => Year > 0 ? YearText : "bilinmiyor";
 
     /// <summary>Stars stored in the file (Windows rating / Matroska RATING), 0 if none.</summary>
     public int FileRating { get; set; }
@@ -115,7 +135,8 @@ public sealed class MediaItem : INotifyPropertyChanged
         {
             FileValues.TryGetValue(field, out var fromFile);
             if (fromFile == null || fromFile.Count == 0) continue;
-            var list = FolderValues.TryGetValue(field, out var fromFolder) ? new List<string>(fromFolder) : new List<string>();
+            // Music files are usually tagged with care: their own values replace the folder's.
+            var list = !IsAudio && FolderValues.TryGetValue(field, out var fromFolder) ? new List<string>(fromFolder) : new List<string>();
             foreach (var v in fromFile)
                 if (!IgnoredValues.Contains(v) && !list.Contains(v, StringComparer.OrdinalIgnoreCase)) list.Add(v);
             _merged[field] = list;
@@ -148,6 +169,7 @@ public sealed class MediaItem : INotifyPropertyChanged
         Notify(nameof(Title)); Notify(nameof(Artists)); Notify(nameof(Genres));
         Notify(nameof(Groups)); Notify(nameof(Tags)); Notify(nameof(Albums));
         Notify(nameof(TakenText)); Notify(nameof(Camera)); Notify(nameof(TakenInfo)); Notify(nameof(CameraInfo));
+        Notify(nameof(TrackText)); Notify(nameof(YearText)); Notify(nameof(TrackInfo)); Notify(nameof(YearInfo));
     }
 
     private BitmapSource? _thumb;

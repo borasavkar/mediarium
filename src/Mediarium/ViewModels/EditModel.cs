@@ -6,6 +6,12 @@ namespace Mediarium.ViewModels;
 /// Right-hand panel. Works for one or many selected items; with many, only the
 /// fields the user actually changes are written to every item.
 /// </summary>
+/// <summary>One value of a field shown as "(çeşitli)", and in how many of the selected files it is.</summary>
+public sealed record MixedValue(string Value, int Count, int Total, bool IsEmpty = false)
+{
+    public string CountText => Count == Total ? "hepsinde" : $"{Count:N0} / {Total:N0}";
+}
+
 public sealed class EditModel : Observable
 {
     public const string Mixed = "(çeşitli)";
@@ -45,7 +51,8 @@ public sealed class EditModel : Observable
         Preview = null; Cover = null;
         if (_items.Count != 1) return;
         var m = _items[0];
-        var path = m.IsPhoto ? m.Path : m.CoverPath;
+        // Songs: the album cover is already the big picture (the thumbnail), no second copy.
+        var path = m.IsPhoto ? m.Path : m.IsAudio ? null : m.CoverPath;
         if (path == null) return;
         var ui = System.Windows.Application.Current.Dispatcher;
         Task.Run(() =>
@@ -74,10 +81,16 @@ public sealed class EditModel : Observable
         _group = Common(m => Join(m.Get(Fields.Group)));
         _album = Common(m => Join(m.Get(Fields.Album)));
         _tags = Common(m => Join(m.Get(Fields.Tag)));
+        ArtistValues = MixedValues(Fields.Artist, _artist);
+        GenreValues = MixedValues(Fields.Genre, _genre);
+        GroupValues = MixedValues(Fields.Group, _group);
+        AlbumValues = MixedValues(Fields.Album, _album);
+        TagValues = MixedValues(Fields.Tag, _tags);
         _original["title"] = _title; _original[Fields.Artist] = _artist; _original[Fields.Genre] = _genre;
         _original[Fields.Group] = _group; _original[Fields.Album] = _album; _original[Fields.Tag] = _tags;
         foreach (var n in new[] { nameof(Title), nameof(Artist), nameof(Genre), nameof(Group), nameof(Album), nameof(Tags),
-                     nameof(HasItems), nameof(IsSingle), nameof(First), nameof(Caption) })
+                     nameof(HasItems), nameof(IsSingle), nameof(First), nameof(Caption),
+                     nameof(ArtistValues), nameof(GenreValues), nameof(GroupValues), nameof(AlbumValues), nameof(TagValues) })
             Notify(n);
     }
 
@@ -121,6 +134,32 @@ public sealed class EditModel : Observable
             m.RefreshComputed();
         }
         Load(_items);
+    }
+
+    // ---------- what "(çeşitli)" is made of ----------
+    /// <summary>Values of a field that differs between the selected files (empty when it doesn't), most common first.</summary>
+    public IReadOnlyList<MixedValue> ArtistValues { get; private set; } = Array.Empty<MixedValue>();
+    public IReadOnlyList<MixedValue> GenreValues { get; private set; } = Array.Empty<MixedValue>();
+    public IReadOnlyList<MixedValue> GroupValues { get; private set; } = Array.Empty<MixedValue>();
+    public IReadOnlyList<MixedValue> AlbumValues { get; private set; } = Array.Empty<MixedValue>();
+    public IReadOnlyList<MixedValue> TagValues { get; private set; } = Array.Empty<MixedValue>();
+
+    private IReadOnlyList<MixedValue> MixedValues(string field, string shown)
+    {
+        if (shown != Mixed) return Array.Empty<MixedValue>();
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int empty = 0;
+        foreach (var m in _items)
+        {
+            var values = m.Get(field);
+            if (values.Count == 0) { empty++; continue; }
+            foreach (var v in values.Distinct(StringComparer.OrdinalIgnoreCase))
+                counts[v] = counts.TryGetValue(v, out var c) ? c + 1 : 1;
+        }
+        var list = counts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, Mediarium.Services.NaturalComparer.Instance)
+            .Select(kv => new MixedValue(kv.Key, kv.Value, _items.Count)).ToList();
+        if (empty > 0) list.Add(new MixedValue("(boş)", empty, _items.Count, IsEmpty: true));
+        return list;
     }
 
     public static List<string> Split(string text) =>

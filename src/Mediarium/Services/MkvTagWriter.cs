@@ -13,21 +13,31 @@ public static class MkvTagWriter
 {
     private static readonly string[] Managed = { "ARTIST", "GENRE", "KEYWORDS", "PUBLISHER", "ALBUM", "RATING" };
 
-    public static string? PropEdit => _propedit ??= ToolLocator.Find("mkvpropedit.exe");
-    public static string? Extract => _extract ??= ToolLocator.Find("mkvextract.exe");
-    private static string? _propedit, _extract;
+    // An installed MKVToolNix first; otherwise the copy inside Mediarium.exe (unpacked on first write).
+    private static readonly Lazy<(string? PropEdit, string? Extract)> Installed =
+        new(() => (ToolLocator.Find("mkvpropedit.exe"), ToolLocator.Find("mkvextract.exe")));
 
-    public static bool Available => PropEdit != null && Extract != null;
+    public static bool UsesInstalled => Installed.Value.PropEdit != null && Installed.Value.Extract != null;
+    public static string? InstalledDir => UsesInstalled ? Path.GetDirectoryName(Installed.Value.PropEdit) : null;
+    public static bool Available => UsesInstalled || BundledTools.HasMkvToolNix;
+
+    private static (string PropEdit, string Extract) Tools()
+    {
+        if (UsesInstalled) return (Installed.Value.PropEdit!, Installed.Value.Extract!);
+        if (!BundledTools.HasMkvToolNix) throw new IOException("MKVToolNix bulunamadı.");
+        var dir = BundledTools.MkvToolNixDir();
+        return (Path.Combine(dir, "mkvpropedit.exe"), Path.Combine(dir, "mkvextract.exe"));
+    }
     public static bool IsMkv(string path) => Path.GetExtension(path).Equals(".mkv", StringComparison.OrdinalIgnoreCase);
 
     public static void Write(string path, FileTags t)
     {
-        if (!Available) throw new IOException("MKVToolNix bulunamadı.");
+        var (propEdit, extract) = Tools();
         var tmp = Path.Combine(Path.GetTempPath(), $"mediarium-tags-{Guid.NewGuid():N}.xml");
         try
         {
             // 1. Current tags (the file may have none: then mkvextract writes nothing).
-            Run(Extract!, path, "tags", tmp);
+            Run(extract, path, "tags", tmp);
             XDocument doc;
             try { doc = File.Exists(tmp) && new FileInfo(tmp).Length > 0 ? XDocument.Load(tmp) : NewDoc(); }
             catch { doc = NewDoc(); }
@@ -59,12 +69,12 @@ public static class MkvTagWriter
             // 3. Write them back. Title goes into the segment title, which players show.
             var args = new List<string> { path, "--tags", "global:" + tmp };
             if (t.Title != null) { args.Add("--edit"); args.Add("info"); args.Add("--set"); args.Add("title=" + t.Title); }
-            var (code, output) = Run(PropEdit!, args.ToArray());
+            var (code, output) = Run(propEdit, args.ToArray());
             if (code >= 2) throw new IOException("MKV dosyasına yazılamadı: " + FirstError(output));
 
             // 4. Check: read the tags back and make sure what we wrote is really there.
             File.Delete(tmp);
-            Run(Extract!, path, "tags", tmp);
+            Run(extract, path, "tags", tmp);
             var back = File.Exists(tmp) ? XDocument.Load(tmp).Root?.Elements("Tag").FirstOrDefault(IsGlobal) : null;
             var expected = global.Elements("Simple")
                 .Select(s => ((string?)s.Element("Name") ?? "", (string?)s.Element("String") ?? "")).ToList();

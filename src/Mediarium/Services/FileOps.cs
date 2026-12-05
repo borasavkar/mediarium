@@ -21,6 +21,9 @@ public static class FileOps
         t.Start();
     }
 
+    /// <summary>Runs work on the file-operations thread (one job at a time).</summary>
+    public static Task<T> RunAsync<T>(Func<T> f) => Run(f);
+
     private static Task<T> Run<T>(Func<T> f)
     {
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -120,19 +123,13 @@ public static class FileOps
                 new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true });
         if (candidates != null)
         {
-            dynamic? shell = null;
             foreach (var lnk in candidates)
             {
                 if (!File.Exists(lnk)) continue;
                 if (!string.Equals(ShortcutReader.GetTarget(lnk), oldPath, StringComparison.OrdinalIgnoreCase)) continue;
-                shell ??= Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
-                var sc = shell.CreateShortcut(lnk);
-                sc.TargetPath = newPath;
-                sc.Save();
-                Marshal.FinalReleaseComObject(sc);
+                ShortcutWriter.Retarget(lnk, newPath);
                 fixedLinks++;
             }
-            if (shell != null) Marshal.FinalReleaseComObject(shell);
         }
         return fixedLinks;
     });

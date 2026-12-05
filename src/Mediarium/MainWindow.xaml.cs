@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Mediarium.Models;
+using Mediarium.Services;
 using Mediarium.ViewModels;
 using Microsoft.Win32;
 
@@ -28,22 +29,45 @@ public partial class MainWindow : Window
         _vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(MainViewModel.Items) or nameof(MainViewModel.IsGridView)) { SwapItems(); ShowSortArrow(); }
+            if (e.PropertyName == nameof(MainViewModel.Kind)) ShowColumnsForKind();
         };
         Loaded += async (_, _) =>
         {
+            ShowColumnsForKind();
             await _vm.LoadAsync();
             var args = Environment.GetCommandLineArgs();
-            // "--library <folder>" (videos) and "--photos <folder>" may each be given several times.
+            // "--library <folder>" (videos), "--photos <folder>" and "--music <folder>" may each be given several times.
             var added = false;
             for (int i = 1; i + 1 < args.Length; i++)
             {
                 if (!Directory.Exists(args[i + 1])) continue;
                 if (args[i] == "--library") { _vm.AddLibraryRoot(args[i + 1], MediaKind.Video); added = true; }
                 else if (args[i] == "--photos") { _vm.AddLibraryRoot(args[i + 1], MediaKind.Photo); added = true; }
+                else if (args[i] == "--music") { _vm.AddLibraryRoot(args[i + 1], MediaKind.Audio); added = true; }
             }
             if (!added && !_vm.HasLibrary) ChooseLibrary_Click(this, new RoutedEventArgs());
         };
         Closed += (_, _) => _vm.Dispose();
+        _vm.ConfirmMoveAfterEdit = AskMoveAfterEdit;
+    }
+
+    /// <summary>The list shows only the columns that mean something for the kind on screen (all of them under "Hepsi").</summary>
+    private void ShowColumnsForKind()
+    {
+        var k = _vm.Kind;
+        bool all = k == MainViewModel.KindFilter.All;
+        foreach (var c in ItemsList.Columns)
+        {
+            bool show = (c.SortMemberPath) switch
+            {
+                "Çözünürlük" => all || k is MainViewModel.KindFilter.Video or MainViewModel.KindFilter.Photo,
+                "Çekim tarihi" or "Makine" => all || k == MainViewModel.KindFilter.Photo,
+                "Parça" or "Yıl" => all || k == MainViewModel.KindFilter.Audio,
+                "Süre" => k != MainViewModel.KindFilter.Photo,
+                _ => true,
+            };
+            c.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     // ---------- toolbar ----------
@@ -61,18 +85,39 @@ public partial class MainWindow : Window
 
     private void AddVideoFolder_Click(object sender, RoutedEventArgs e) => AddFolder(this, _vm, MediaKind.Video);
     private void AddPhotoFolder_Click(object sender, RoutedEventArgs e) => AddFolder(this, _vm, MediaKind.Photo);
+    private void AddMusicFolder_Click(object sender, RoutedEventArgs e) => AddFolder(this, _vm, MediaKind.Audio);
 
-    /// <summary>Asks for a folder and adds it as a video or photo folder (used by the toolbar and Settings).</summary>
+    /// <summary>Asks for a folder and adds it as a video, photo or music folder (used by the toolbar and Settings).</summary>
     public static void AddFolder(Window owner, MainViewModel vm, MediaKind kind)
     {
         var dlg = new OpenFolderDialog
         {
-            Title = kind == MediaKind.Photo ? "Fotoğraf klasörünü seçin" : "Video klasörünü seçin",
+            Title = kind switch { MediaKind.Photo => "Fotoğraf klasörünü seçin", MediaKind.Audio => "Müzik klasörünü seçin", _ => "Video klasörünü seçin" },
         };
-        var last = (kind == MediaKind.Photo ? vm.PhotoRoots : vm.VideoRoots).LastOrDefault() ?? vm.AllRootPaths.LastOrDefault();
+        var last = vm.RootsFor(kind).LastOrDefault() ?? vm.AllRootPaths.LastOrDefault();
         if (last != null && Directory.Exists(last)) dlg.InitialDirectory = last;
         if (dlg.ShowDialog(owner) != true) return;
         vm.AddLibraryRoot(dlg.FolderName, kind);
+    }
+
+    private void Organize_Click(object sender, RoutedEventArgs e) =>
+        new OrganizeWindow(_vm, _vm.VisibleItems, "Listede görünen") { Owner = this }.ShowDialog();
+
+    /// <summary>After an edit changed where files belong: show old and new places and ask before moving.</summary>
+    private bool AskMoveAfterEdit(List<MovePlan> plans)
+    {
+        const int show = 5;
+        var lines = plans.Take(show).Select(p => plans.Count == 1
+            ? $"Şu anki yeri:\n{p.FromRelative}\n\nYeni yeri:\n{p.ToRelative}"
+            : $"• {p.ToRelative}");
+        var text = (plans.Count == 1
+                       ? $"\"{plans[0].Name}\" dosyasının bilgileri değişti.\n\n"
+                       : $"{plans.Count:N0} dosyanın bilgileri değişti. Yeni yerleri:\n\n")
+                   + string.Join("\n", lines)
+                   + (plans.Count > show ? $"\n… ve {plans.Count - show:N0} dosya daha" : "")
+                   + "\n\nTaşımayı sonradan \"🗂 Düzenle…\" penceresindeki \"Son düzenlemeyi geri al\" ile geri alabilirsiniz.";
+        return ConfirmWindow.Ask(this, "Yeni klasörüne taşınsın mı?", text,
+            plans.Count == 1 ? "Taşı" : $"{plans.Count:N0} dosyayı taşı", "Yerinde kalsın");
     }
 
     private void GridView_Click(object sender, RoutedEventArgs e) => _vm.IsGridView = true;
@@ -105,6 +150,7 @@ public partial class MainWindow : Window
         var menu = BrowseList.ContextMenu!;
         menu.Items.Clear();
         var entry = FindParent<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext as BrowseEntry;
+        if (entry?.IsNone == true) { e.Handled = true; return; } // "(… olmayan)" has no menu
         if (entry != null && !_vm.CurrentDimension.IsFolder)
         {
             // Artist/genre/group/tag lists: values read from files (e.g. a converter's name) can be hidden.
@@ -267,6 +313,8 @@ public partial class MainWindow : Window
         }
         menu.Items.Add(rate);
         Item("Yeniden adlandır…", Rename, "F2", single);
+        Item(single ? "Klasörüne yerleştir…" : $"{items.Count} dosyayı klasörlerine yerleştir…",
+            () => new OrganizeWindow(_vm, items.ToList(), "Seçili") { Owner = this }.ShowDialog());
         menu.Items.Add(new Separator());
         Item("Dosya yolunu kopyala", () => Clipboard.SetText(string.Join(Environment.NewLine, items.Select(m => m.Path))));
         Item("Windows özellikleri", () => Services.FileOps.ShowWindowsProperties(items[0].Path), enabled: single);
@@ -283,8 +331,7 @@ public partial class MainWindow : Window
         var text = $"{what} Geri Dönüşüm Kutusu'na taşınsın mı?" +
                    (links > 0 ? $"\n\nBu videoyu gösteren {links:N0} kısayol da taşınacak." : "") +
                    "\n\nGeri Dönüşüm Kutusu'ndan geri yükleyebilirsiniz; puan ve etiketleri uygulamada saklanır.";
-        if (MessageBox.Show(this, text, "Sil", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
-            return;
+        if (!ConfirmWindow.Ask(this, "Sil", text, "Geri Dönüşüm Kutusu'na taşı")) return;
         _ = _vm.DeleteAsync(items, new System.Windows.Interop.WindowInteropHelper(this).Handle);
     }
 

@@ -6,9 +6,10 @@ using Mediarium.Models;
 namespace Mediarium.Services;
 
 /// <summary>
-/// Reads the tags already stored inside video files, so information entered elsewhere
+/// Reads the tags already stored inside media files, so information entered elsewhere
 /// (Windows Explorer, other taggers, converters) shows up in the app. Only reads.
-/// The file's title is not used: in real libraries it is mostly recorder or website junk.
+/// A video's title is not used: in real libraries it is mostly recorder or website junk.
+/// Music files are different: their title, track number and year are taken.
 /// </summary>
 public static class FileTagReader
 {
@@ -19,7 +20,7 @@ public static class FileTagReader
         try
         {
             if (FileTagWriter.CanWrite(m.Path) || m.Kind == MediaKind.Photo) t = FileTagWriter.Read(m.Path); // MP4/MOV/WMV and pictures: Windows properties
-            else if (ffprobe != null) t = ReadWithFfprobe(m.Path, ffprobe);              // MKV and others
+            else if (ffprobe != null) t = ReadWithFfprobe(m.Path, ffprobe, m.IsAudio);   // MKV, OGG, WAV and others
         }
         catch { return false; }
 
@@ -27,8 +28,12 @@ public static class FileTagReader
         m.FileRating = 0;
         if (t != null)
         {
-            var folders = new HashSet<string>(m.Segments.Select(s => FolderRoles.CleanName(s.Name)), StringComparer.OrdinalIgnoreCase);
-            Put(m, Fields.Artist, t.Artists, folders);
+            // Music: the file's own values replace the folder's, so they are all kept (even one equal to a folder name).
+            var folders = m.IsAudio ? new HashSet<string>()
+                : new HashSet<string>(m.Segments.Select(s => FolderRoles.CleanName(s.Name)), StringComparer.OrdinalIgnoreCase);
+            // A song without an artist of its own: the album artist.
+            var artists = m.IsAudio && t.Artists.Length == 0 ? t.AlbumArtists : t.Artists;
+            Put(m, Fields.Artist, artists, folders);
             Put(m, Fields.Genre, t.Genres, folders);
             Put(m, Fields.Group, string.IsNullOrWhiteSpace(t.Group) ? Array.Empty<string>() : t.Group!.Split(';'), folders);
             // Photos: people and album are also stored as keywords (for other programs); they are not real tags here.
@@ -41,6 +46,12 @@ public static class FileTagReader
             m.FileRating = Math.Clamp(t.Rating, 0, 5);
             m.Taken = t.Taken;
             m.Camera = t.Camera;
+            if (m.IsAudio)
+            {
+                if (!string.IsNullOrWhiteSpace(t.Title) && !IsJunk(t.Title.Trim())) m.FileValues[Fields.FileTitle] = new() { t.Title.Trim() };
+                if (t.Track > 0) m.FileValues[Fields.Track] = new() { t.Track.ToString(CultureInfo.InvariantCulture) };
+                if (t.Year is > 0 and < 10000) m.FileValues[Fields.Year] = new() { t.Year.ToString(CultureInfo.InvariantCulture) };
+            }
         }
         m.TagsRead = true;
         return true;
@@ -68,7 +79,7 @@ public static class FileTagReader
         return junk.Any(l.Contains);
     }
 
-    private static FileTags ReadWithFfprobe(string path, string ffprobe)
+    private static FileTags ReadWithFfprobe(string path, string ffprobe, bool audio)
     {
         var psi = new ProcessStartInfo(ffprobe)
         {
@@ -76,7 +87,9 @@ public static class FileTagReader
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
             StandardOutputEncoding = Encoding.UTF8,
         };
-        foreach (var a in new[] { "-v", "error", "-show_entries", "format_tags", "-of", "default=nw=1", path }) psi.ArgumentList.Add(a);
+        // OGG/Opus keep their tags on the audio stream rather than the file.
+        foreach (var a in new[] { "-v", "error", "-show_entries", audio ? "format_tags:stream_tags" : "format_tags", "-of", "default=nw=1", path })
+            psi.ArgumentList.Add(a);
         using var p = Process.Start(psi)!;
         p.StandardInput.Close();
         _ = p.StandardError.ReadToEndAsync();
@@ -84,7 +97,7 @@ public static class FileTagReader
         if (!p.WaitForExit(60_000)) { try { p.Kill(true); } catch { } }
 
         var t = new FileTags();
-        List<string> artists = new(), genres = new(), keywords = new();
+        List<string> artists = new(), genres = new(), keywords = new(), albumArtists = new();
         foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries))
         {
             if (!line.StartsWith("TAG:")) continue;
@@ -99,14 +112,23 @@ public static class FileTagReader
                 case "keywords": keywords.AddRange(val.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); break;
                 case "publisher": t.Group = val; break;
                 case "album": t.Album = val; break;
+                case "title" when audio: t.Title ??= val; break;
+                case "album_artist" or "albumartist" when audio: albumArtists.AddRange(SplitMulti(val)); break;
+                case "track" or "tracknumber" when audio:
+                    if (t.Track == 0 && int.TryParse(val.Split('/')[0].Trim(), out var tr)) t.Track = tr; // "3/12"
+                    break;
+                case "date" or "year" when audio:
+                    if (t.Year == 0 && val.Trim().Length >= 4 && int.TryParse(val.Trim()[..4], out var y)) t.Year = y; // "2001-05-01"
+                    break;
                 case "rating":
                     if (double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out var r))
                         t.Rating = (int)Math.Round(r <= 5 ? r : r <= 10 ? r / 2 : r / 20); // 0-5, 0-10 or 0-100 scales
                     break;
             }
         }
-        t.Artists = artists.ToArray();
-        t.Genres = genres.ToArray();
+        t.Artists = artists.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        t.AlbumArtists = albumArtists.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        t.Genres = genres.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         t.Tags = keywords.ToArray();
         return t;
     }

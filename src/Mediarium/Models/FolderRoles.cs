@@ -26,6 +26,8 @@ public static partial class FolderRoles
         if (IsRatingFolder(name)) return FolderRole.Ignore; // handled as rating
         // Photos: a top folder is usually an event or album ("Tatil 2024"), not a person.
         if (depth == 1 && kind == MediaKind.Photo) return FolderRole.Album;
+        // Music: the usual "Sanatçı\Albüm\şarkı" layout.
+        if (depth == 2 && kind == MediaKind.Audio) return FolderRole.Album;
         if (depth == 1) return name.StartsWith('_') ? FolderRole.Group : FolderRole.Artist;
         return FolderRole.Tag;
     }

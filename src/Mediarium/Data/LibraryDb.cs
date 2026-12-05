@@ -54,6 +54,9 @@ public sealed class LibraryDb : IDisposable
               field TEXT NOT NULL, value TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS ix_file_value_media ON file_value(media_id);
             CREATE TABLE IF NOT EXISTS ignored_value(value TEXT PRIMARY KEY COLLATE NOCASE);
+            CREATE TABLE IF NOT EXISTS move_log(
+              batch INTEGER NOT NULL, media_id INTEGER NOT NULL, kind TEXT NOT NULL,
+              old_path TEXT NOT NULL, new_path TEXT NOT NULL, at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS shortcut(lnk TEXT PRIMARY KEY COLLATE NOCASE, target TEXT NOT NULL COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS ix_shortcut_target ON shortcut(target);
             """);
@@ -69,6 +72,62 @@ public sealed class LibraryDb : IDisposable
         using var c = _cn.CreateCommand();
         c.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{column}'";
         if (Convert.ToInt32(c.ExecuteScalar()) == 0) Exec($"ALTER TABLE {table} ADD COLUMN {column} {definition}");
+    }
+
+    // ---------- organize history (for undo) ----------
+    public long SaveMoveBatch(IEnumerable<Services.MoveRecord> records)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            long batch;
+            using (var q = _cn.CreateCommand()) { q.Transaction = tx; q.CommandText = "SELECT COALESCE(MAX(batch),0)+1 FROM move_log"; batch = Convert.ToInt64(q.ExecuteScalar()); }
+            using var c = _cn.CreateCommand();
+            c.Transaction = tx;
+            c.CommandText = "INSERT INTO move_log(batch,media_id,kind,old_path,new_path,at) VALUES($b,$m,$k,$o,$n,$t)";
+            var pb = c.Parameters.Add(new SqliteParameter { ParameterName = "$b" });
+            var pm = c.Parameters.Add(new SqliteParameter { ParameterName = "$m" });
+            var pk = c.Parameters.Add(new SqliteParameter { ParameterName = "$k" });
+            var po = c.Parameters.Add(new SqliteParameter { ParameterName = "$o" });
+            var pn = c.Parameters.Add(new SqliteParameter { ParameterName = "$n" });
+            var pt = c.Parameters.Add(new SqliteParameter { ParameterName = "$t" });
+            foreach (var r in records)
+            {
+                pb.Value = batch; pm.Value = r.MediaId; pk.Value = r.Kind; po.Value = r.OldPath; pn.Value = r.NewPath; pt.Value = DateTime.UtcNow.Ticks;
+                c.ExecuteNonQuery();
+            }
+            tx.Commit();
+            return batch;
+        }
+    }
+
+    /// <summary>The most recent organize: its number, time and moves (in the order they were made).</summary>
+    public (long batch, DateTime at, List<Services.MoveRecord> records)? LastMoveBatch()
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "SELECT batch, media_id, kind, old_path, new_path, at FROM move_log WHERE batch=(SELECT MAX(batch) FROM move_log) ORDER BY rowid";
+            using var r = c.ExecuteReader();
+            long batch = 0; DateTime at = default; var list = new List<Services.MoveRecord>();
+            while (r.Read())
+            {
+                batch = r.GetInt64(0); at = new DateTime(r.GetInt64(5), DateTimeKind.Utc);
+                list.Add(new Services.MoveRecord(r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4)));
+            }
+            return list.Count == 0 ? null : (batch, at, list);
+        }
+    }
+
+    public void DeleteMoveBatch(long batch)
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "DELETE FROM move_log WHERE batch=$b";
+            c.Parameters.AddWithValue("$b", batch);
+            c.ExecuteNonQuery();
+        }
     }
 
     // ---------- tags read from the files ----------

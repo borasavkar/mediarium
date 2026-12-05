@@ -1,0 +1,20 @@
+MKVToolNix (mkvextract.exe, mkvpropedit.exe)
+============================================
+
+Bu klasördeki mkvextract.exe ve mkvpropedit.exe, Moritz Bunkus'un MKVToolNix
+programının değiştirilmemiş parçalarıdır. Mediarium bunları yalnızca MKV
+dosyalarına puan, sanatçı, tür, grup, albüm, etiket ve başlık yazmak için kullanır.
+
+MKVToolNix, GNU Genel Kamu Lisansı sürüm 2 (GPL v2) ile dağıtılır; lisans metni
+bu klasördeki COPYING.txt dosyasındadır. Mediarium'un kendisi MIT lisanslıdır.
+
+MKVToolNix'in sitesi:   https://mkvtoolnix.download/
+Kaynak kodu (her sürüm): https://mkvtoolnix.download/source.html
+
+Bilgisayarınızda MKVToolNix kuruluysa Mediarium bu kopya yerine onu kullanır.
+
+---
+
+The files mkvextract.exe and mkvpropedit.exe in this folder are unmodified parts of
+MKVToolNix by Moritz Bunkus, licensed under the GNU General Public License v2
+(see COPYING.txt). Source code for every release: https://mkvtoolnix.download/source.html
