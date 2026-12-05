@@ -107,6 +107,7 @@ public static class FileTagWriter
                 // Not every music format has a place for these; the values stay in the app anyway.
                 try { SetString(store, Publisher, t.Group); } catch (COMException) { }
                 try { SetVector(store, Keywords, t.Tags); } catch (COMException) { }
+                try { SetUInt(store, Year, (uint)Math.Max(0, t.Year)); } catch (COMException) { } // 0 removes it
             }
             else
             {

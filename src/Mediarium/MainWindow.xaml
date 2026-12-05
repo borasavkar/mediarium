@@ -9,6 +9,18 @@
         Background="{StaticResource Bg}" WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI" FontSize="13">
     <Window.Resources>
+        <!-- The ▾ inside an edit box: opens the list of values used so far. -->
+        <Style x:Key="SuggestButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="Width" Value="24"/>
+            <Setter Property="Margin" Value="0,1,1,1"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="ToolTip" Value="Daha önce kullanılan değerlerden seç (F4)"/>
+        </Style>
         <BooleanToVisibilityConverter x:Key="BoolVis"/>
         <local:InverseBoolToVisibilityConverter x:Key="InverseBoolVis"/>
         <ContextMenu x:Key="ItemMenu" x:Shared="False"/>
@@ -441,31 +453,53 @@
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
-                        <TextBox x:Name="ArtistBox" Text="{Binding Artist, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <Grid Margin="0,2,0,8">
+                            <TextBox x:Name="ArtistBox" Text="{Binding Artist, UpdateSourceTrigger=PropertyChanged}" local:Suggest.Field="artist" Padding="5,4,26,4"/>
+                            <Button Content="▾" Tag="{Binding ElementName=ArtistBox}" Click="SuggestAll_Click" Style="{StaticResource SuggestButton}"/>
+                        </Grid>
                         <Popup PlacementTarget="{Binding ElementName=ArtistBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
                                Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=ArtistBox, Mode=OneWay}">
                             <ContentControl Content="{Binding ArtistValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
                         </Popup>
                         <TextBlock Text="Tür" Foreground="{StaticResource Muted}" FontSize="11"/>
-                        <TextBox x:Name="GenreBox" Text="{Binding Genre, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <Grid Margin="0,2,0,8">
+                            <TextBox x:Name="GenreBox" Text="{Binding Genre, UpdateSourceTrigger=PropertyChanged}" local:Suggest.Field="genre" Padding="5,4,26,4"/>
+                            <Button Content="▾" Tag="{Binding ElementName=GenreBox}" Click="SuggestAll_Click" Style="{StaticResource SuggestButton}"/>
+                        </Grid>
                         <Popup PlacementTarget="{Binding ElementName=GenreBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
                                Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=GenreBox, Mode=OneWay}">
                             <ContentControl Content="{Binding GenreValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
                         </Popup>
                         <TextBlock Text="Grup" Foreground="{StaticResource Muted}" FontSize="11"/>
-                        <TextBox x:Name="GroupBox" Text="{Binding Group, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <Grid Margin="0,2,0,8">
+                            <TextBox x:Name="GroupBox" Text="{Binding Group, UpdateSourceTrigger=PropertyChanged}" local:Suggest.Field="group" Padding="5,4,26,4"/>
+                            <Button Content="▾" Tag="{Binding ElementName=GroupBox}" Click="SuggestAll_Click" Style="{StaticResource SuggestButton}"/>
+                        </Grid>
                         <Popup PlacementTarget="{Binding ElementName=GroupBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
                                Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=GroupBox, Mode=OneWay}">
                             <ContentControl Content="{Binding GroupValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
                         </Popup>
                         <TextBlock Text="Albüm" Foreground="{StaticResource Muted}" FontSize="11"/>
-                        <TextBox x:Name="AlbumBox" Text="{Binding Album, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,8"/>
+                        <Grid Margin="0,2,0,8">
+                            <TextBox x:Name="AlbumBox" Text="{Binding Album, UpdateSourceTrigger=PropertyChanged}" local:Suggest.Field="album" Padding="5,4,26,4"/>
+                            <Button Content="▾" Tag="{Binding ElementName=AlbumBox}" Click="SuggestAll_Click" Style="{StaticResource SuggestButton}"/>
+                        </Grid>
                         <Popup PlacementTarget="{Binding ElementName=AlbumBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
                                Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=AlbumBox, Mode=OneWay}">
                             <ContentControl Content="{Binding AlbumValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
                         </Popup>
+                        <TextBlock Text="Yıl" Foreground="{StaticResource Muted}" FontSize="11"/>
+                        <DockPanel Margin="0,2,0,8">
+                            <TextBox x:Name="YearBox" Text="{Binding Year, UpdateSourceTrigger=PropertyChanged}" Width="90" MaxLength="9"
+                                     ToolTip="Dört haneli yıl, örneğin 2024. Boş bırakılırsa düzenlemede yıl klasörü yapılmaz."/>
+                            <TextBlock Text="Boş bırakılırsa yıl klasörü yapılmaz" Foreground="{StaticResource Muted}" FontSize="11"
+                                       VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="Wrap"/>
+                        </DockPanel>
                         <TextBlock Text="Etiketler" Foreground="{StaticResource Muted}" FontSize="11"/>
-                        <TextBox x:Name="TagsBox" Text="{Binding Tags, UpdateSourceTrigger=PropertyChanged}" Margin="0,2,0,4"/>
+                        <Grid Margin="0,2,0,4">
+                            <TextBox x:Name="TagsBox" Text="{Binding Tags, UpdateSourceTrigger=PropertyChanged}" local:Suggest.Field="tag" Padding="5,4,26,4"/>
+                            <Button Content="▾" Tag="{Binding ElementName=TagsBox}" Click="SuggestAll_Click" Style="{StaticResource SuggestButton}"/>
+                        </Grid>
                         <Popup PlacementTarget="{Binding ElementName=TagsBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
                                Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=TagsBox, Mode=OneWay}">
                             <ContentControl Content="{Binding TagValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>

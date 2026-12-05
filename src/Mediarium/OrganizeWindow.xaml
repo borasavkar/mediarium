@@ -14,7 +14,7 @@
         <StackPanel DockPanel.Dock="Top">
             <TextBlock Text="Klasör düzeni" FontWeight="SemiBold"/>
             <TextBlock Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,8"
-                       Text="Kullanılabilenler: {Sanatçı} {Albüm} {Tür} {Grup} {Yıl} {Başlık} {Parça} {Dosya}. Boş kalan parçalar atlanır (sanatçısı ya da albümü olmayan şarkılar &quot;Bilinmeyen…&quot; klasörüne gider); son parça dosyanın adıdır. Her dosya kendi kütüphane klasörünün içinde yerleştirilir."/>
+                       Text="Kullanılabilenler: {Sanatçı} {Albüm} {Tür} {Grup} {Yıl} {Başlık} {Parça} {Dosya}. Boş kalan parçalar atlanır (sanatçısı ya da albümü olmayan şarkılar &quot;Bilinmeyen…&quot; klasörüne gider; {Yıl} sağ paneldeki Yıl kutusundaki değerdir: şarkılarda dosyadaki yıl, fotoğraflarda çekim yılı orada hazır gelir; kutu boşsa yıl klasörü yapılmaz); son parça dosyanın adıdır. Her dosya kendi kütüphane klasörünün içinde yerleştirilir."/>
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>

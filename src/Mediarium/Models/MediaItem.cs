@@ -102,8 +102,15 @@ public sealed class MediaItem : INotifyPropertyChanged
     /// <summary>Music: track number on the album (0 = unknown).</summary>
     public int Track => int.TryParse(FileFact(Fields.Track), out var n) ? n : 0;
     public string TrackText => Track > 0 ? Track.ToString() : "";
-    /// <summary>Music: release year stored in the file (0 = unknown).</summary>
-    public int Year => int.TryParse(FileFact(Fields.Year), out var y) ? y : 0;
+    /// <summary>
+    /// The year: what the user typed (an emptied box means "no year"), otherwise the year stored in a song,
+    /// otherwise the year a photo was taken. 0 = no year (then no year folder is made when organizing).
+    /// </summary>
+    public int Year =>
+        UserFields.Contains(Fields.Year)
+            ? (UserValues.TryGetValue(Fields.Year, out var u) && u.Count > 0 && int.TryParse(u[0], out var uy) ? uy : 0)
+            : int.TryParse(FileFact(Fields.Year), out var y) ? y
+            : IsPhoto && Taken is { } t ? t.ToLocalTime().Year : 0;
     public string YearText => Year > 0 ? Year.ToString() : "";
     public string TrackInfo => Track > 0 ? TrackText : "bilinmiyor";
     public string YearInfo => Year > 0 ? YearText : "bilinmiyor";

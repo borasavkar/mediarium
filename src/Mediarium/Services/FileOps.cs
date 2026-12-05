@@ -50,6 +50,7 @@ public static class FileOps
         Album = m.Get(Fields.Album).Count > 0 ? string.Join("; ", m.Get(Fields.Album)) : "",
         Tags = TagsForFile(m),
         Rating = m.Rating,
+        Year = m.IsAudio ? m.Year : 0, // only songs have a year field Windows can write
     };
 
     /// <summary>

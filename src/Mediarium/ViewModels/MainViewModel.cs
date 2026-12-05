@@ -557,6 +557,20 @@ public sealed class MainViewModel : Observable, IDisposable
     }
 
     /// <summary>True if this value of the field comes only from the files (so ignoring it makes sense).</summary>
+    /// <summary>
+    /// Values already used for a field (for the list under the edit boxes), from files of the same kind as the
+    /// selection: song artists are not offered for videos.
+    /// </summary>
+    public IReadOnlyList<string> KnownValues(string field)
+    {
+        var kinds = Edit.Items.Select(m => m.Kind).ToHashSet();
+        return _all.Where(m => !m.Missing && (kinds.Count == 0 || kinds.Contains(m.Kind)))
+            .SelectMany(m => m.Get(field))
+            .Distinct(StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(v => v, NaturalComparer.Instance)
+            .ToList();
+    }
+
     public bool ComesFromFiles(string field, string value) =>
         _all.Any(m => m.FileValues.TryGetValue(field, out var l) && l.Contains(value, StringComparer.OrdinalIgnoreCase));
 
@@ -722,9 +736,9 @@ public sealed class MainViewModel : Observable, IDisposable
         if (!Edit.Apply()) return;
         var items = Edit.Items.ToList();
         _db.SaveUserEdits(items);
-        Status = $"{items.Count:N0} öğe kaydedildi.";
+        Status = Edit.YearError ?? $"{items.Count:N0} öğe kaydedildi.";
         Refresh();
-        _ = WriteToFilesAsync(items, $"{items.Count:N0} öğe kaydedildi");
+        _ = WriteToFilesAsync(items, Edit.YearError?.TrimEnd('.') ?? $"{items.Count:N0} öğe kaydedildi");
         if (!offerMove || ConfirmMoveAfterEdit == null) return;
         var changed = items.Where(m => before.TryGetValue(m, out var b) && !string.Equals(b, TargetOf(m), StringComparison.Ordinal)).ToList();
         // After the current click (it may be a selection change) has finished.

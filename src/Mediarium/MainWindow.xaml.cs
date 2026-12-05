@@ -20,6 +20,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         Title = $"Mediarium {App.Version}";
         DataContext = _vm;
+        Suggest.Provider = _vm.KnownValues;
         // Stars clicked in the list/grid rate that video; the details panel's stars rate the whole selection.
         AddHandler(StarRating.RateRequestedEvent, new EventHandler<RateRequestedEventArgs>((_, e) =>
         {
@@ -62,7 +63,8 @@ public partial class MainWindow : Window
             {
                 "Çözünürlük" => all || k is MainViewModel.KindFilter.Video or MainViewModel.KindFilter.Photo,
                 "Çekim tarihi" or "Makine" => all || k == MainViewModel.KindFilter.Photo,
-                "Parça" or "Yıl" => all || k == MainViewModel.KindFilter.Audio,
+                "Parça" => all || k == MainViewModel.KindFilter.Audio,
+                "Yıl" => true, // every kind can have a year (typed, from a song, or when a photo was taken)
                 "Süre" => k != MainViewModel.KindFilter.Photo,
                 _ => true,
             };
@@ -122,6 +124,11 @@ public partial class MainWindow : Window
 
     private void GridView_Click(object sender, RoutedEventArgs e) => _vm.IsGridView = true;
     private void ListView_Click(object sender, RoutedEventArgs e) => _vm.IsGridView = false;
+
+    private void SuggestAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: TextBox tb }) Suggest.ToggleAll(tb);
+    }
 
     private void Settings_Click(object sender, RoutedEventArgs e) =>
         new SettingsWindow(_vm) { Owner = this }.ShowDialog();

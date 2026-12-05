@@ -134,7 +134,8 @@ public static class Organizer
         string First(string field) => m.Get(field).FirstOrDefault() ?? "";
         var artist = First(Fields.Artist);
         var album = First(Fields.Album);
-        var year = m.Year > 0 ? m.Year.ToString() : (m.Taken?.ToLocalTime() ?? m.Modified.ToLocalTime()).Year.ToString();
+        // No year: the {Yıl} level is left out (no guessing from the file's date).
+        var year = m.Year > 0 ? m.Year.ToString() : "";
         return part
             .Replace("{Sanatçı}", artist.Length > 0 ? artist : (m.IsPhoto ? "" : UnknownArtist), StringComparison.OrdinalIgnoreCase)
             // Like iTunes: a song without an album goes to "Bilinmeyen Albüm" (videos and photos simply skip the level).

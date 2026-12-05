@@ -29,13 +29,18 @@ public sealed class EditModel : Observable
         var n => $"{n:N0} öğe seçili",
     };
 
-    private string _title = "", _artist = "", _genre = "", _group = "", _album = "", _tags = "";
+    private string _title = "", _artist = "", _genre = "", _group = "", _album = "", _tags = "", _year = "";
     public string Title { get => _title; set => Set(ref _title, value); }
     public string Artist { get => _artist; set => Set(ref _artist, value); }
     public string Genre { get => _genre; set => Set(ref _genre, value); }
     public string Group { get => _group; set => Set(ref _group, value); }
     public string Album { get => _album; set => Set(ref _album, value); }
     public string Tags { get => _tags; set => Set(ref _tags, value); }
+    /// <summary>Four digits, or empty for "no year".</summary>
+    public string Year { get => _year; set => Set(ref _year, value); }
+
+    /// <summary>Set by Apply when the typed year is not a year (that change is not saved).</summary>
+    public string? YearError { get; private set; }
 
     // ---------- big preview (photos) and cover picture (videos) ----------
     private System.Windows.Media.Imaging.BitmapSource? _preview, _cover;
@@ -81,6 +86,7 @@ public sealed class EditModel : Observable
         _group = Common(m => Join(m.Get(Fields.Group)));
         _album = Common(m => Join(m.Get(Fields.Album)));
         _tags = Common(m => Join(m.Get(Fields.Tag)));
+        _year = Common(m => m.YearText);
         ArtistValues = MixedValues(Fields.Artist, _artist);
         GenreValues = MixedValues(Fields.Genre, _genre);
         GroupValues = MixedValues(Fields.Group, _group);
@@ -88,7 +94,8 @@ public sealed class EditModel : Observable
         TagValues = MixedValues(Fields.Tag, _tags);
         _original["title"] = _title; _original[Fields.Artist] = _artist; _original[Fields.Genre] = _genre;
         _original[Fields.Group] = _group; _original[Fields.Album] = _album; _original[Fields.Tag] = _tags;
-        foreach (var n in new[] { nameof(Title), nameof(Artist), nameof(Genre), nameof(Group), nameof(Album), nameof(Tags),
+        _original[Fields.Year] = _year;
+        foreach (var n in new[] { nameof(Title), nameof(Artist), nameof(Genre), nameof(Group), nameof(Album), nameof(Tags), nameof(Year),
                      nameof(HasItems), nameof(IsSingle), nameof(First), nameof(Caption),
                      nameof(ArtistValues), nameof(GenreValues), nameof(GroupValues), nameof(AlbumValues), nameof(TagValues) })
             Notify(n);
@@ -96,12 +103,21 @@ public sealed class EditModel : Observable
 
     public bool IsDirty =>
         _original.Count > 0 && (_title != _original["title"] || _artist != _original[Fields.Artist] ||
-        _genre != _original[Fields.Genre] || _group != _original[Fields.Group] || _album != _original[Fields.Album] || _tags != _original[Fields.Tag]);
+        _genre != _original[Fields.Genre] || _group != _original[Fields.Group] || _album != _original[Fields.Album] || _tags != _original[Fields.Tag] ||
+        _year != _original[Fields.Year]);
 
     /// <summary>Writes changed fields into the items. Returns true if anything changed.</summary>
     public bool Apply()
     {
         if (!IsDirty) return false;
+        YearError = null;
+        var year = _year.Trim();
+        var yearChanged = _year != _original[Fields.Year] && _year != Mixed;
+        if (yearChanged && year.Length > 0 && !(year.Length == 4 && int.TryParse(year, out var y) && y > 0))
+        {
+            YearError = $"\"{year}\" bir yıl değil (dört haneli olmalı, örneğin 2024); yıl kaydedilmedi.";
+            yearChanged = false;
+        }
         foreach (var m in _items)
         {
             if (_title != _original["title"] && _title != Mixed)
@@ -111,6 +127,11 @@ public sealed class EditModel : Observable
             ApplyField(m, Fields.Group, _group);
             ApplyField(m, Fields.Album, _album);
             ApplyField(m, Fields.Tag, _tags);
+            if (yearChanged)
+            {
+                m.UserFields.Add(Fields.Year);
+                m.UserValues[Fields.Year] = year.Length > 0 ? new() { year } : new();
+            }
             m.RefreshComputed();
         }
         Load(_items);
