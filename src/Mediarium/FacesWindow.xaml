@@ -1,0 +1,40 @@
+<Window x:Class="Mediarium.FacesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Yüzler" Icon="/Mediarium.ico" Width="1100" Height="820" MinWidth="600" MinHeight="450"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource Panel}" Foreground="{StaticResource Text}"
+        FontFamily="Segoe UI" FontSize="13">
+    <DockPanel Margin="14">
+        <TextBlock DockPanel.Dock="Top" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                   Text="Kesik çizgili kutular bulunan, henüz isim verilmemiş yüzlerdir. Bir kutuya tıklayıp kişinin adını yazın ve Enter'a basın. Başka fotoğraflarda isim verdiğiniz birine benzeyen yüzün altında &quot;Ad?&quot; önerisi çıkar; doğruysa ✓ ile onaylayın. Öneriler tahmindir, onaylamadıkça kaydedilmez. Bulunamayan bir yüz için fareyle resmin üzerine kutu çizin. İsim verilmeyen kutular kaydedilmez."/>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="AcceptAllButton" Content="Önerileri onayla" Visibility="Collapsed" Margin="0,0,16,0" Click="AcceptAll_Click"
+                        ToolTip="Bütün önerileri doğru kabul et"/>
+                <Button Content="Vazgeç" IsCancel="True" MinWidth="80"/>
+                <Button x:Name="SaveButton" Content="Kaydet" Style="{StaticResource AccentButton}" Margin="8,0,0,0" MinWidth="80" Click="Save_Click"/>
+            </StackPanel>
+            <TextBlock x:Name="StatusText" Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
+        </DockPanel>
+        <Grid x:Name="Stage" Background="#111214" ClipToBounds="True">
+            <Image x:Name="Photo" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+            <!-- face boxes (redrawn on every change) -->
+            <Canvas x:Name="Boxes" Background="Transparent" Cursor="Cross"
+                    MouseLeftButtonDown="Boxes_MouseDown" MouseMove="Boxes_MouseMove" MouseLeftButtonUp="Boxes_MouseUp"/>
+            <!-- the name editor stays put while the boxes are redrawn, so its text box keeps the keyboard -->
+            <Canvas x:Name="EditorLayer">
+                <Border x:Name="Editor" Visibility="Collapsed" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}"
+                        BorderThickness="1" CornerRadius="6" Padding="8">
+                    <StackPanel>
+                        <TextBlock Text="Bu kişi kim?" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,0,0,4"/>
+                        <TextBox x:Name="NameBox" Width="240" PreviewKeyDown="NameBox_PreviewKeyDown"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button Content="Tamam" Style="{StaticResource AccentButton}" Click="ApplyName_Click"/>
+                            <Button Content="Kutuyu sil" Margin="6,0,0,0" Click="DeleteFace_Click"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Canvas>
+        </Grid>
+    </DockPanel>
+</Window>

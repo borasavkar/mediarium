@@ -10,6 +10,21 @@ namespace Mediarium.Services;
 /// </summary>
 public static class ShortcutWriter
 {
+    /// <summary>A new shortcut to a file (which must exist, so Windows writes both copies of the target). STA thread.</summary>
+    public static void Create(string lnk, string target)
+    {
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        try
+        {
+            dynamic sc = shell.CreateShortcut(lnk);
+            sc.TargetPath = target;
+            sc.WorkingDirectory = Path.GetDirectoryName(target)!;
+            sc.Save();
+            Marshal.FinalReleaseComObject(sc);
+        }
+        finally { Marshal.FinalReleaseComObject(shell); }
+    }
+
     /// <summary>Call on an STA thread (the file-operations thread).</summary>
     public static void Retarget(string lnk, string newTarget)
     {

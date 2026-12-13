@@ -63,6 +63,7 @@ public static class LibraryScanner
         {
             ct.ThrowIfCancellationRequested();
             var ext = Path.GetExtension(path);
+            if (Path.GetFileName(path).StartsWith(FileTagWriter.TempPrefix, StringComparison.Ordinal)) continue; // a picture being written right now
             if (PhotoExt.Contains(ext) && IsCoverName(path))
             {
                 var dir = Path.GetDirectoryName(path)!;

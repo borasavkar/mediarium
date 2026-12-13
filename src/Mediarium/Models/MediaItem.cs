@@ -23,6 +23,8 @@ public static class Fields
     public const string FileTitle = "ftitle";
     public const string Track = "track";
     public const string Year = "year";
+    /// <summary>Photos: the face boxes ("x,y,w,h|Name" each), from the file or edited in the app.</summary>
+    public const string Faces = "faces";
 }
 
 /// <summary>A folder (or shortcut folder) the media item sits in, one entry per path segment.</summary>
@@ -115,11 +117,21 @@ public sealed class MediaItem : INotifyPropertyChanged
     public string TrackInfo => Track > 0 ? TrackText : "bilinmiyor";
     public string YearInfo => Year > 0 ? YearText : "bilinmiyor";
 
+    /// <summary>Photos: the faces with a box — the ones edited in the app, otherwise the ones stored in the file.</summary>
+    public IReadOnlyList<FaceBox> Faces =>
+        (UserFields.Contains(Fields.Faces)
+            ? UserValues.TryGetValue(Fields.Faces, out var u) ? u : null
+            : FileValues.TryGetValue(Fields.Faces, out var f) ? f : null)
+        ?.Select(FaceBox.Parse).Where(b => b != null).Select(b => b!).ToList() ?? (IReadOnlyList<FaceBox>)Array.Empty<FaceBox>();
+
     /// <summary>Stars stored in the file (Windows rating / Matroska RATING), 0 if none.</summary>
     public int FileRating { get; set; }
 
     /// <summary>False until the file's own tags have been read (and again after the file changes).</summary>
     public bool TagsRead { get; set; }
+
+    /// <summary>Kept in the archive: shown only while the archive is open (with the PIN).</summary>
+    public bool Archived { get; set; }
 
     private readonly Dictionary<string, List<string>> _merged = new();
 

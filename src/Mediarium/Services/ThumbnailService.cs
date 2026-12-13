@@ -61,6 +61,9 @@ public sealed class ThumbnailService
         return exe;
     }
 
+    /// <summary>While false, archived files get no thumbnail on disk (it would show them to anyone looking in the data folder).</summary>
+    public static volatile bool ArchiveOpen;
+
     public static string ThumbPath(MediaItem m) => Path.Combine(LibraryDb.ThumbDir, $"{m.Id}.jpg");
 
     /// <summary>Processes every item that has no thumbnail yet. Visible items can be pushed to the front.</summary>
@@ -79,11 +82,11 @@ public sealed class ThumbnailService
             lock (gate)
             {
                 for (var p = nextPriority(); p != null; p = nextPriority())
-                    if (p.ThumbState == 0 && !p.Missing && claimed.Add(p.Id)) return p;
+                    if (p.ThumbState == 0 && !p.Missing && (!p.Archived || ArchiveOpen) && claimed.Add(p.Id)) return p;
                 while (queue.Count > 0)
                 {
                     var q = queue.Dequeue();
-                    if (q.ThumbState == 0 && claimed.Add(q.Id)) return q;
+                    if (q.ThumbState == 0 && (!q.Archived || ArchiveOpen) && claimed.Add(q.Id)) return q;
                 }
                 return null;
             }

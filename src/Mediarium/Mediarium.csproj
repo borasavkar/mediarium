@@ -2,14 +2,16 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <!-- 10.0.19041: Windows' face detector (Windows.Media.FaceAnalysis); Windows 10 2004 or later -->
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <AssemblyName>Mediarium</AssemblyName>
     <RootNamespace>Mediarium</RootNamespace>
     <Product>Mediarium</Product>
-    <Version>0.5.1</Version>
+    <Version>0.6.0</Version>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationIcon>Mediarium.ico</ApplicationIcon>
@@ -33,7 +35,13 @@
                       LogicalName="mkvtoolnix/%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- Face finding (YuNet, MIT) and face prints (SFace, Apache 2.0), run with ONNX Runtime; see Tools\FaceModels -->
   <ItemGroup>
+    <EmbeddedResource Include="Tools\FaceModels\*.onnx;Tools\FaceModels\*.txt" LogicalName="facemodels/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <PackageReference Include="VirtualizingWrapPanel" Version="2.5.4" />
   </ItemGroup>

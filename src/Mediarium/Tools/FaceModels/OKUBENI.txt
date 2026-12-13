@@ -1,0 +1,16 @@
+Mediarium yüz tanıma modelleri
+==============================
+
+Bu klasördeki iki model, Mediarium'un içine değiştirilmeden konmuştur. İkisi de bilgisayarda çalışır; fotoğraflar hiçbir yere gönderilmez.
+
+1) YuNet (face_detection_yunet_2023mar.onnx) — yüzleri ve göz, burun, ağız noktalarını bulur.
+   Lisans: MIT (YuNet-LICENSE.txt). Telif: Copyright (c) 2020 Shiqi Yu.
+   Kaynak: https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+           https://github.com/ShiqiYu/libfacedetection
+
+2) SFace (face_recognition_sface_2021dec_int8.onnx) — bir yüzden "yüz izi" çıkarır; iki iz karşılaştırılarak aynı kişi olup olmadığı tahmin edilir.
+   Lisans: Apache License 2.0 (SFace-LICENSE.txt). Katkı: Yaoyao Zhong; ONNX dönüşümü: Chengrui Wang; OpenCV Zoo.
+   Kaynak: https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface
+           https://github.com/zhongyy/SFace
+
+Modelleri çalıştırmak için Microsoft'un ONNX Runtime kütüphanesi (MIT lisansı) kullanılır: https://github.com/microsoft/onnxruntime

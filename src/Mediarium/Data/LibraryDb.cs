@@ -59,6 +59,23 @@ public sealed class LibraryDb : IDisposable
               old_path TEXT NOT NULL, new_path TEXT NOT NULL, at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS shortcut(lnk TEXT PRIMARY KEY COLLATE NOCASE, target TEXT NOT NULL COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS ix_shortcut_target ON shortcut(target);
+            CREATE TABLE IF NOT EXISTS face_print(
+              media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+              name TEXT NOT NULL, box TEXT NOT NULL, print BLOB NOT NULL);
+            CREATE INDEX IF NOT EXISTS ix_face_print_media ON face_print(media_id);
+            CREATE TABLE IF NOT EXISTS face_scan(media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE, at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS face_found(
+              media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+              box TEXT NOT NULL, print BLOB NOT NULL);
+            CREATE INDEX IF NOT EXISTS ix_face_found_media ON face_found(media_id);
+            CREATE TABLE IF NOT EXISTS face_auto(
+              media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+              name TEXT NOT NULL COLLATE NOCASE, box TEXT NOT NULL, at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS face_reject(
+              media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+              name TEXT NOT NULL COLLATE NOCASE, box TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS archive(
+              media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE);
             """);
         // Columns added after v0.1 (older databases get them here).
         AddColumnIfMissing("media", "file_rating", "INTEGER NOT NULL DEFAULT 0");
@@ -72,6 +89,212 @@ public sealed class LibraryDb : IDisposable
         using var c = _cn.CreateCommand();
         c.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{column}'";
         if (Convert.ToInt32(c.ExecuteScalar()) == 0) Exec($"ALTER TABLE {table} ADD COLUMN {column} {definition}");
+    }
+
+    // ---------- face prints (named faces, for suggesting names on other photos) ----------
+    /// <summary>Every named face's print: which photo, whose face, the box (FaceBox.Serialize) and the print.</summary>
+    public List<(long MediaId, string Name, string Box, float[] Print)> FacePrints()
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "SELECT media_id, name, box, print FROM face_print";
+            using var r = c.ExecuteReader();
+            var list = new List<(long, string, string, float[])>();
+            while (r.Read()) list.Add((r.GetInt64(0), r.GetString(1), r.GetString(2), Services.FaceAi.FromBytes((byte[])r[3])));
+            return list;
+        }
+    }
+
+    /// <summary>Replaces one photo's face prints.</summary>
+    public void SaveFacePrints(long mediaId, IEnumerable<(string Name, string Box, float[] Print)> prints)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            using (var d = _cn.CreateCommand())
+            {
+                d.Transaction = tx;
+                d.CommandText = "DELETE FROM face_print WHERE media_id=$m";
+                d.Parameters.AddWithValue("$m", mediaId);
+                d.ExecuteNonQuery();
+            }
+            foreach (var p in prints)
+            {
+                using var c = _cn.CreateCommand();
+                c.Transaction = tx;
+                c.CommandText = "INSERT INTO face_print(media_id,name,box,print) VALUES($m,$n,$b,$p)";
+                c.Parameters.AddWithValue("$m", mediaId);
+                c.Parameters.AddWithValue("$n", p.Name);
+                c.Parameters.AddWithValue("$b", p.Box);
+                c.Parameters.AddWithValue("$p", Services.FaceAi.ToBytes(p.Print));
+                c.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    /// <summary>Adds one named face's print (a suggestion the user confirmed).</summary>
+    public void AddFacePrint(long mediaId, string name, string box, float[] print) => AddFacePrints(new[] { (mediaId, name, box, print) });
+
+    /// <summary>Adds named faces' prints in one go (replacing a print of the same box).</summary>
+    public void AddFacePrints(IEnumerable<(long MediaId, string Name, string Box, float[] Print)> prints)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            foreach (var p in prints)
+            {
+                using var c = _cn.CreateCommand();
+                c.Transaction = tx;
+                c.CommandText = "DELETE FROM face_print WHERE media_id=$m AND box=$b; INSERT INTO face_print(media_id,name,box,print) VALUES($m,$n,$b,$p)";
+                c.Parameters.AddWithValue("$m", p.MediaId);
+                c.Parameters.AddWithValue("$n", p.Name);
+                c.Parameters.AddWithValue("$b", p.Box);
+                c.Parameters.AddWithValue("$p", Services.FaceAi.ToBytes(p.Print));
+                c.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    // ---------- faces found by the background scan ----------
+    /// <summary>All faces found so far, by photo (box = FaceBox.Serialize() without a name). Photos scanned without faces are included, empty.</summary>
+    public Dictionary<long, List<(string Box, float[] Print)>> FoundFaces()
+    {
+        lock (_lock)
+        {
+            var d = new Dictionary<long, List<(string, float[])>>();
+            using (var c = _cn.CreateCommand())
+            {
+                c.CommandText = "SELECT media_id FROM face_scan";
+                using var r = c.ExecuteReader();
+                while (r.Read()) d[r.GetInt64(0)] = new();
+            }
+            using (var c = _cn.CreateCommand())
+            {
+                c.CommandText = "SELECT media_id, box, print FROM face_found";
+                using var r = c.ExecuteReader();
+                while (r.Read())
+                {
+                    var id = r.GetInt64(0);
+                    if (!d.TryGetValue(id, out var list)) d[id] = list = new();
+                    list.Add((r.GetString(1), Services.FaceAi.FromBytes((byte[])r[2])));
+                }
+            }
+            return d;
+        }
+    }
+
+    /// <summary>Stores what the scan found in one photo (replacing an earlier scan) and marks it scanned.</summary>
+    public void SaveFoundFaces(long mediaId, IEnumerable<(string Box, float[] Print)> faces)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            using (var c = _cn.CreateCommand())
+            {
+                c.Transaction = tx;
+                c.CommandText = "DELETE FROM face_found WHERE media_id=$m; INSERT OR REPLACE INTO face_scan(media_id,at) VALUES($m,$t)";
+                c.Parameters.AddWithValue("$m", mediaId);
+                c.Parameters.AddWithValue("$t", DateTime.UtcNow.Ticks);
+                c.ExecuteNonQuery();
+            }
+            foreach (var f in faces)
+            {
+                using var c = _cn.CreateCommand();
+                c.Transaction = tx;
+                c.CommandText = "INSERT INTO face_found(media_id,box,print) VALUES($m,$b,$p)";
+                c.Parameters.AddWithValue("$m", mediaId);
+                c.Parameters.AddWithValue("$b", f.Box);
+                c.Parameters.AddWithValue("$p", Services.FaceAi.ToBytes(f.Print));
+                c.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    /// <summary>Names the app added by itself (not yet checked by the user), or that the user said were wrong.</summary>
+    public List<(long MediaId, string Name, string Box)> FaceMarks(string table)
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = $"SELECT media_id, name, box FROM {(table == "auto" ? "face_auto" : "face_reject")}";
+            using var r = c.ExecuteReader();
+            var list = new List<(long, string, string)>();
+            while (r.Read()) list.Add((r.GetInt64(0), r.GetString(1), r.GetString(2)));
+            return list;
+        }
+    }
+
+    public void AddFaceMark(string table, long mediaId, string name, string box) => AddFaceMarks(table, new[] { (mediaId, name, box) });
+
+    public void AddFaceMarks(string table, IEnumerable<(long MediaId, string Name, string Box)> marks)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            var now = DateTime.UtcNow.Ticks;
+            foreach (var m in marks)
+            {
+                using var c = _cn.CreateCommand();
+                c.Transaction = tx;
+                c.CommandText = table == "auto"
+                    ? "INSERT INTO face_auto(media_id,name,box,at) VALUES($m,$n,$b,$t)"
+                    : "INSERT INTO face_reject(media_id,name,box) VALUES($m,$n,$b)";
+                c.Parameters.AddWithValue("$m", m.MediaId);
+                c.Parameters.AddWithValue("$n", m.Name);
+                c.Parameters.AddWithValue("$b", m.Box);
+                if (table == "auto") c.Parameters.AddWithValue("$t", now);
+                c.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    /// <param name="name">Null: every name the app added to this photo.</param>
+    public void RemoveFaceAuto(long mediaId, string? name) => RemoveFaceAutos(new[] { (mediaId, name) });
+
+    public void RemoveFaceAutos(IEnumerable<(long MediaId, string? Name)> marks)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            foreach (var m in marks)
+            {
+                using var c = _cn.CreateCommand();
+                c.Transaction = tx;
+                c.CommandText = m.Name == null ? "DELETE FROM face_auto WHERE media_id=$m" : "DELETE FROM face_auto WHERE media_id=$m AND name=$n";
+                c.Parameters.AddWithValue("$m", m.MediaId);
+                if (m.Name != null) c.Parameters.AddWithValue("$n", m.Name);
+                c.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
+    /// <summary>Drops a photo's prints whose face no longer has that name (the person was taken out of the photo).</summary>
+    public void KeepFacePrints(long mediaId, IReadOnlyCollection<string> boxes)
+    {
+        lock (_lock)
+        {
+            var have = new List<(long RowId, string Box)>();
+            using (var q = _cn.CreateCommand())
+            {
+                q.CommandText = "SELECT rowid, box FROM face_print WHERE media_id=$m";
+                q.Parameters.AddWithValue("$m", mediaId);
+                using var r = q.ExecuteReader();
+                while (r.Read()) have.Add((r.GetInt64(0), r.GetString(1)));
+            }
+            foreach (var h in have.Where(h => !boxes.Contains(h.Box)))
+            {
+                using var d = _cn.CreateCommand();
+                d.CommandText = "DELETE FROM face_print WHERE rowid=$r";
+                d.Parameters.AddWithValue("$r", h.RowId);
+                d.ExecuteNonQuery();
+            }
+        }
     }
 
     // ---------- organize history (for undo) ----------
@@ -322,6 +545,37 @@ public sealed class LibraryDb : IDisposable
     }
 
     // ---------- media ----------
+    // ---------- the archive (files kept out of sight until the PIN is given) ----------
+    public HashSet<long> ArchivedIds()
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "SELECT media_id FROM archive";
+            using var r = c.ExecuteReader();
+            var set = new HashSet<long>();
+            while (r.Read()) set.Add(r.GetInt64(0));
+            return set;
+        }
+    }
+
+    public void SetArchived(IEnumerable<long> ids, bool archived)
+    {
+        lock (_lock)
+        {
+            using var tx = _cn.BeginTransaction();
+            foreach (var id in ids)
+            {
+                using var c = _cn.CreateCommand();
+                c.Transaction = tx;
+                c.CommandText = archived ? "INSERT OR IGNORE INTO archive(media_id) VALUES($m)" : "DELETE FROM archive WHERE media_id=$m";
+                c.Parameters.AddWithValue("$m", id);
+                c.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+    }
+
     public List<MediaItem> LoadAll()
     {
         lock (_lock)

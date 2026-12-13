@@ -80,4 +80,18 @@ public partial class SettingsWindow : Window
         var dlg = new OpenFolderDialog { Title = "ffmpeg.exe ve ffprobe.exe bulunan klasörü seçin" };
         if (dlg.ShowDialog(this) == true) _vm.SetFfmpegFolder(dlg.FolderName);
     }
+
+    private void ChangePin_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_vm.HasArchivePin)
+        {
+            if (PinWindow.Create(this) is { } first) { _vm.SetArchivePin(first); if (sender is System.Windows.Controls.Button b0) b0.Content = "PIN belirlendi ✓"; }
+            return;
+        }
+        if (PinWindow.Change(this, _vm.CheckArchivePin) is { } pin)
+        {
+            _vm.SetArchivePin(pin);
+            if (sender is System.Windows.Controls.Button b) b.Content = "PIN değiştirildi ✓";
+        }
+    }
 }

@@ -97,8 +97,9 @@
 
         <!-- ===== toolbar ===== -->
         <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,8">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+            <!-- groups go on to a second line in a narrow window instead of being cut off -->
+            <local:ToolbarPanel>
+                <StackPanel Orientation="Horizontal">
                     <Button x:Name="AddFolderButton" Content="📁 Klasör ekle ▾" Click="ChooseLibrary_Click"
                             ToolTip="Kütüphaneye video, fotoğraf ya da müzik klasörü ekle. Klasörleri Ayarlar'dan görebilir, çıkarabilirsiniz.">
                         <Button.ContextMenu>
@@ -117,8 +118,12 @@
                             Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}"/>
                     <Button Content="🗂 Düzenle…" Margin="6,0,0,0" Click="Organize_Click"
                             ToolTip="Listede görünen dosyaları iTunes gibi klasörlerine yerleştir (önce önizleme gösterilir)"/>
-                    <!-- Video / Photo / Music / All -->
-                    <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5"
+                    <Button Content="{Binding PeopleButtonText}" Margin="6,0,0,0" Click="People_Click"
+                            Visibility="{Binding HasPeopleWork, Converter={StaticResource BoolVis}}"
+                            ToolTip="Fotoğraflarda yüzünden tanınan kişiler: sorulanlar ve kendiliğinden eklenenler"/>
+                </StackPanel>
+                <!-- Video / Photo / Music / All -->
+                <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5"
                             Margin="16,0,0,0" Padding="3,3,3,0" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton Style="{StaticResource TabRadio}" GroupName="kind" Content="🎬 Video" IsChecked="{Binding ShowVideos}"/>
@@ -127,9 +132,26 @@
                             <RadioButton Style="{StaticResource TabRadio}" GroupName="kind" Content="Hepsi" IsChecked="{Binding ShowAll}"/>
                         </StackPanel>
                     </Border>
-                </StackPanel>
 
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <!-- search -->
+                <Grid local:ToolbarPanel.Fill="True" MinWidth="110" MaxWidth="320" Margin="18,0,0,0" VerticalAlignment="Center">
+                    <TextBox x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=250}"
+                             ToolTip="Ara (Ctrl+F): başlık, dosya adı, klasör, sanatçı, tür, etiket"/>
+                    <TextBlock Text="🔍 Ara…" Foreground="{StaticResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+
+                <StackPanel local:ToolbarPanel.Right="True" Orientation="Horizontal" Margin="18,0,0,0">
                     <TextBlock Text="Puan ≥" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                     <ComboBox Width="90" SelectedIndex="{Binding MinRating}">
                         <ComboBoxItem Content="Hepsi"/>
@@ -153,29 +175,25 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <Button Content="▦ Izgara" Margin="14,0,0,0" Click="GridView_Click"/>
-                    <Button Content="☰ Liste" Margin="4,0,0,0" Click="ListView_Click"/>
-                    <Button Content="⚙ Ayarlar" Margin="14,0,0,0" Click="Settings_Click"/>
-                </StackPanel>
-
-                <!-- the search box takes what is left (up to 320), so the buttons stay visible in a narrower window -->
-                <Grid MaxWidth="320" MinWidth="110" HorizontalAlignment="Left" Margin="18,0,0,0">
-                    <TextBox x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=250}"
-                             ToolTip="Ara (Ctrl+F): başlık, dosya adı, klasör, sanatçı, tür, etiket"/>
-                    <TextBlock Text="🔍 Ara…" Foreground="{StaticResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Visibility" Value="Collapsed"/>
+                    <Button Content="▦" Margin="14,0,0,0" Click="GridView_Click" ToolTip="Izgara görünümü (küçük resimler)" MinWidth="34"/>
+                    <Button Content="☰" Margin="4,0,0,0" Click="ListView_Click" ToolTip="Liste görünümü (sütunlar)" MinWidth="34"/>
+                    <Button Content="{Binding ArchiveButtonText}" Margin="14,0,0,0" Click="Archive_Click"
+                            ToolTip="Arşive kaldırdığınız dosyalar (PIN ile açılır)">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
-                                        <Setter Property="Visibility" Value="Visible"/>
+                                    <DataTrigger Binding="{Binding ArchiveOpen}" Value="True">
+                                        <Setter Property="Background" Value="{StaticResource Accent}"/>
+                                        <Setter Property="ToolTip" Value="Arşivi kapat: arşivdeki dosyalar yeniden gizlenir"/>
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                </Grid>
-            </DockPanel>
+                        </Button.Style>
+                    </Button>
+                    <Button Content="⚙ Ayarlar" Margin="6,0,0,0" Click="Settings_Click"/>
+                </StackPanel>
+
+            </local:ToolbarPanel>
         </Border>
 
         <Grid Grid.Row="1">
@@ -413,6 +431,23 @@
                                    Visibility="{Binding First.IsAudio, Converter={StaticResource BoolVis}, FallbackValue=Collapsed}"/>
                         <Image Source="{Binding First.Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
                         <Image Source="{Binding Preview}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Button Content="👤 Yüzler…" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="6" Click="Faces_Click"
+                                ToolTip="Fotoğraftaki yüzleri bul ve kişilere isim ver">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsSingle}" Value="True"/>
+                                                <Condition Binding="{Binding First.IsPhoto}" Value="True"/>
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
                     </Grid>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                         <StackPanel.Style>
@@ -581,6 +616,7 @@
                 <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Foreground="{StaticResource Muted}"/>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding ThumbStatus}" Foreground="{StaticResource Muted}" Margin="0,0,20,0"/>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding TagStatus}" Foreground="{StaticResource Muted}" Margin="0,0,20,0"/>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding FaceStatus}" Foreground="{StaticResource Muted}" Margin="0,0,20,0"/>
                 <TextBlock Text="{Binding Status}" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
         </Border>

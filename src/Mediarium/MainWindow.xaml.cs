@@ -69,6 +69,7 @@ public partial class MainWindow : Window
                 _ => true,
             };
             c.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (c.SortMemberPath == "Sanatçı") c.Header = k == MainViewModel.KindFilter.Photo ? "Kişiler" : "Sanatçı";
         }
     }
 
@@ -105,21 +106,27 @@ public partial class MainWindow : Window
     private void Organize_Click(object sender, RoutedEventArgs e) =>
         new OrganizeWindow(_vm, _vm.VisibleItems, "Listede görünen") { Owner = this }.ShowDialog();
 
-    /// <summary>After an edit changed where files belong: show old and new places and ask before moving.</summary>
+    /// <summary>After an edit changed where files belong: show old and new places (and new shortcuts) and ask before moving.</summary>
     private bool AskMoveAfterEdit(List<MovePlan> plans)
     {
         const int show = 5;
+        var moving = plans.Count(p => p.Moves);
+        var links = plans.Sum(p => p.Shortcuts.Count);
+        static string Links(MovePlan p) => p.Shortcuts.Count == 0 ? "" : "\n  kısayol: " + p.ShortcutsText;
         var lines = plans.Take(show).Select(p => plans.Count == 1
-            ? $"Şu anki yeri:\n{p.FromRelative}\n\nYeni yeri:\n{p.ToRelative}"
-            : $"• {p.ToRelative}");
+            ? (p.Moves ? $"Şu anki yeri:\n{p.FromRelative}\n\nYeni yeri:\n{p.ToRelative}" : $"Yeri:\n{p.FromRelative} (yerinde kalır)")
+              + (p.Shortcuts.Count > 0 ? $"\n\nDiğer sanatçıların klasörlerine kısayol:\n{string.Join("\n", p.Shortcuts.Select(l => Path.GetRelativePath(p.Root, l)))}" : "")
+            : $"• {(p.Moves ? p.ToRelative : p.FromRelative)}{Links(p)}");
         var text = (plans.Count == 1
                        ? $"\"{plans[0].Name}\" dosyasının bilgileri değişti.\n\n"
-                       : $"{plans.Count:N0} dosyanın bilgileri değişti. Yeni yerleri:\n\n")
+                       : $"{plans.Count:N0} dosyanın bilgileri değişti. Yerleri:\n\n")
                    + string.Join("\n", lines)
                    + (plans.Count > show ? $"\n… ve {plans.Count - show:N0} dosya daha" : "")
-                   + "\n\nTaşımayı sonradan \"🗂 Düzenle…\" penceresindeki \"Son düzenlemeyi geri al\" ile geri alabilirsiniz.";
-        return ConfirmWindow.Ask(this, "Yeni klasörüne taşınsın mı?", text,
-            plans.Count == 1 ? "Taşı" : $"{plans.Count:N0} dosyayı taşı", "Yerinde kalsın");
+                   + "\n\nBunu sonradan \"🗂 Düzenle…\" penceresindeki \"Son düzenlemeyi geri al\" ile geri alabilirsiniz.";
+        var title = moving == 0 ? "Kısayol eklensin mi?" : "Yeni klasörüne taşınsın mı?";
+        var yes = moving == 0 ? (links == 1 ? "Kısayolu ekle" : $"{links:N0} kısayolu ekle")
+            : plans.Count == 1 ? "Taşı" : $"{moving:N0} dosyayı taşı";
+        return ConfirmWindow.Ask(this, title, text, yes, moving == 0 ? "Ekleme" : "Yerinde kalsın");
     }
 
     private void GridView_Click(object sender, RoutedEventArgs e) => _vm.IsGridView = true;
@@ -251,7 +258,7 @@ public partial class MainWindow : Window
         if (stars is { } s && Keyboard.Modifiers == ModifierKeys.None) { _vm.Rate(s); e.Handled = true; }
         else if (e.Key == Key.Enter) { _vm.Play(_vm.Edit.First); e.Handled = true; }
         else if (e.Key == Key.F2) { Rename(); e.Handled = true; }
-        else if (e.Key == Key.Delete) { ConfirmDelete(); e.Handled = true; }
+        else if (e.Key == Key.Delete) { DeleteSelected(); e.Handled = true; }
     }
 
     // ---------- list view column sorting ----------
@@ -326,23 +333,70 @@ public partial class MainWindow : Window
         Item("Dosya yolunu kopyala", () => Clipboard.SetText(string.Join(Environment.NewLine, items.Select(m => m.Path))));
         Item("Windows özellikleri", () => Services.FileOps.ShowWindowsProperties(items[0].Path), enabled: single);
         menu.Items.Add(new Separator());
-        Item(single ? "Sil…" : $"{items.Count} videoyu sil…", ConfirmDelete, "Del");
+        if (_vm.ArchiveOpen) Item(single ? "Arşivden çıkar" : $"{items.Count} dosyayı arşivden çıkar", () => _vm.SetArchived(items.ToList(), false));
+        else Item(single ? "Arşive kaldır" : $"{items.Count} dosyayı arşive kaldır", ArchiveSelected);
+        Item(single ? "Sil (Geri Dönüşüm Kutusu'na)" : $"{items.Count} dosyayı sil (Geri Dönüşüm Kutusu'na)", DeleteSelected, "Del");
     }
 
-    private void ConfirmDelete()
+    // ---------- archive ----------
+    /// <summary>Puts the selection in the archive; the first time, the PIN is set first.</summary>
+    private void ArchiveSelected()
     {
         var items = _vm.Edit.Items.ToList();
         if (items.Count == 0) return;
-        var links = _vm.ShortcutsFor(items).Count;
-        var what = items.Count == 1 ? $"\"{items[0].FileName}\"" : $"{items.Count:N0} video";
-        var text = $"{what} Geri Dönüşüm Kutusu'na taşınsın mı?" +
-                   (links > 0 ? $"\n\nBu videoyu gösteren {links:N0} kısayol da taşınacak." : "") +
-                   "\n\nGeri Dönüşüm Kutusu'ndan geri yükleyebilirsiniz; puan ve etiketleri uygulamada saklanır.";
-        if (!ConfirmWindow.Ask(this, "Sil", text, "Geri Dönüşüm Kutusu'na taşı")) return;
+        if (!_vm.HasArchivePin)
+        {
+            if (PinWindow.Create(this) is not { } pin) return;
+            _vm.SetArchivePin(pin);
+        }
+        _vm.SetArchived(items, true);
+    }
+
+    private void Archive_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.ArchiveOpen) { _vm.CloseArchive(); return; }
+        if (!_vm.HasArchivePin)
+        {
+            if (PinWindow.Create(this) is not { } pin) return;
+            _vm.SetArchivePin(pin);
+        }
+        else if (!PinWindow.Verify(this, _vm.CheckArchivePin)) return;
+        _vm.OpenArchive();
+    }
+
+    /// <summary>Moves the selected files to the Recycle Bin without asking (they can be restored from there).</summary>
+    private void DeleteSelected()
+    {
+        var items = _vm.Edit.Items.ToList();
+        if (items.Count == 0) return;
         _ = _vm.DeleteAsync(items, new System.Windows.Interop.WindowInteropHelper(this).Handle);
     }
 
     private void Rename_Click(object sender, RoutedEventArgs e) => Rename();
+
+    private void People_Click(object sender, RoutedEventArgs e)
+    {
+        new PeopleWindow(_vm, s =>
+        {
+            // The photo of a suggestion, in the faces window (it becomes the selection, so the panel shows it too).
+            _vm.SetSelection(new[] { s.Item });
+            OpenFaces(s.Item, Application.Current.Windows.OfType<PeopleWindow>().FirstOrDefault() ?? (Window)this);
+        }) { Owner = this }.ShowDialog();
+    }
+
+    private void Faces_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm.Edit.Items.Count != 1 || _vm.Edit.First is not { IsPhoto: true } m) return;
+        OpenFaces(m, this);
+    }
+
+    private void OpenFaces(MediaItem m, Window owner)
+    {
+        // The people box as it is now (a name typed but not yet saved counts too).
+        var people = EditModel.Split(_vm.Edit.Artist == EditModel.Mixed ? "" : _vm.Edit.Artist);
+        var w = new FacesWindow(m, m.Faces, people, _vm.KnownFaces(m)) { Owner = owner };
+        if (w.ShowDialog() == true) _vm.SaveFaces(w.ResultPeople, w.ResultFaces, w.ResultPrints);
+    }
 
     /// <summary>Text boxes swallow the mouse wheel even when they have nothing to scroll; scroll the panel instead.</summary>
     private void Details_PreviewMouseWheel(object sender, MouseWheelEventArgs e)

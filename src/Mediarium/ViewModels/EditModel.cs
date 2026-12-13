@@ -42,6 +42,12 @@ public sealed class EditModel : Observable
     /// <summary>Set by Apply when the typed year is not a year (that change is not saved).</summary>
     public string? YearError { get; private set; }
 
+    // ---------- faces (one photo; set by the faces window) ----------
+    private string _faces = "";
+    /// <summary>Named face boxes of the selected photo, as chosen in the faces window (saved with the next Apply).</summary>
+    public void SetFaces(IEnumerable<FaceBox> faces) => _faces = FacesKey(faces);
+    private static string FacesKey(IEnumerable<FaceBox> faces) => string.Join('\n', faces.Select(f => f.Serialize()));
+
     // ---------- big preview (photos) and cover picture (videos) ----------
     private System.Windows.Media.Imaging.BitmapSource? _preview, _cover;
     /// <summary>A sharper, larger picture of the selected photo (the grid thumbnail is small).</summary>
@@ -87,6 +93,7 @@ public sealed class EditModel : Observable
         _album = Common(m => Join(m.Get(Fields.Album)));
         _tags = Common(m => Join(m.Get(Fields.Tag)));
         _year = Common(m => m.YearText);
+        _faces = _items.Count == 1 ? FacesKey(_items[0].Faces) : "";
         ArtistValues = MixedValues(Fields.Artist, _artist);
         GenreValues = MixedValues(Fields.Genre, _genre);
         GroupValues = MixedValues(Fields.Group, _group);
@@ -95,6 +102,7 @@ public sealed class EditModel : Observable
         _original["title"] = _title; _original[Fields.Artist] = _artist; _original[Fields.Genre] = _genre;
         _original[Fields.Group] = _group; _original[Fields.Album] = _album; _original[Fields.Tag] = _tags;
         _original[Fields.Year] = _year;
+        _original[Fields.Faces] = _faces;
         foreach (var n in new[] { nameof(Title), nameof(Artist), nameof(Genre), nameof(Group), nameof(Album), nameof(Tags), nameof(Year),
                      nameof(HasItems), nameof(IsSingle), nameof(First), nameof(Caption),
                      nameof(ArtistValues), nameof(GenreValues), nameof(GroupValues), nameof(AlbumValues), nameof(TagValues) })
@@ -104,7 +112,7 @@ public sealed class EditModel : Observable
     public bool IsDirty =>
         _original.Count > 0 && (_title != _original["title"] || _artist != _original[Fields.Artist] ||
         _genre != _original[Fields.Genre] || _group != _original[Fields.Group] || _album != _original[Fields.Album] || _tags != _original[Fields.Tag] ||
-        _year != _original[Fields.Year]);
+        _year != _original[Fields.Year] || _faces != _original[Fields.Faces]);
 
     /// <summary>Writes changed fields into the items. Returns true if anything changed.</summary>
     public bool Apply()
@@ -118,6 +126,7 @@ public sealed class EditModel : Observable
             YearError = $"\"{year}\" bir yıl değil (dört haneli olmalı, örneğin 2024); yıl kaydedilmedi.";
             yearChanged = false;
         }
+        var facesChanged = _items.Count == 1 && _faces != _original[Fields.Faces];
         foreach (var m in _items)
         {
             if (_title != _original["title"] && _title != Mixed)
@@ -131,6 +140,22 @@ public sealed class EditModel : Observable
             {
                 m.UserFields.Add(Fields.Year);
                 m.UserValues[Fields.Year] = year.Length > 0 ? new() { year } : new();
+            }
+            if (facesChanged)
+            {
+                m.UserFields.Add(Fields.Faces);
+                m.UserValues[Fields.Faces] = _faces.Length > 0 ? _faces.Split('\n').ToList() : new();
+            }
+            // A face keeps its box only while its person is still in the photo's people list.
+            if (m.IsPhoto && m.Faces.Count > 0)
+            {
+                var people = m.Get(Fields.Artist);
+                var kept = m.Faces.Where(f => people.Contains(f.Name.Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
+                if (kept.Count != m.Faces.Count)
+                {
+                    m.UserFields.Add(Fields.Faces);
+                    m.UserValues[Fields.Faces] = kept.Select(f => f.Serialize()).ToList();
+                }
             }
             m.RefreshComputed();
         }

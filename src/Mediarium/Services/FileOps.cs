@@ -51,6 +51,7 @@ public static class FileOps
         Tags = TagsForFile(m),
         Rating = m.Rating,
         Year = m.IsAudio ? m.Year : 0, // only songs have a year field Windows can write
+        Faces = m.IsPhoto ? m.Faces.Where(f => f.HasName).ToArray() : Array.Empty<FaceBox>(),
     };
 
     /// <summary>

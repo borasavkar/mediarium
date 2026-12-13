@@ -119,6 +119,18 @@
         <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"
                    Text="Uygulama açıkken çalışır; değişiklikten birkaç saniye sonra liste güncellenir. Uygulama açılırken de kapalıyken yapılan değişiklikleri kontrol eder."/>
 
+        <TextBlock Text="Yüzler" FontWeight="SemiBold" Margin="0,18,0,0"/>
+        <CheckBox IsChecked="{Binding FaceScan}" Margin="0,6,0,0" Foreground="{StaticResource Text}">
+            <TextBlock Text="Fotoğrafları arka planda tara; isim verdiğim kişileri diğer fotoğraflarda bul" TextWrapping="Wrap"/>
+        </CheckBox>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"
+                   Text="&quot;👤 Yüzler…&quot; penceresinde en az bir kişiye isim verdikten sonra başlar. Çok benzeyen yüzlere isim kendiliğinden eklenir (dosya bilgileri açıksa dosyaya da yazılır); emin olunamayanlar &quot;👤 Kişi önerileri&quot; düğmesinde size sorulur. Tarama bilgisayarda yapılır, fotoğraflar hiçbir yere gönderilmez; işlemcinin en fazla yarısını kullanır."/>
+
+        <TextBlock Text="Arşiv" FontWeight="SemiBold" Margin="0,18,0,0"/>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
+                   Text="Sağ tıklayıp &quot;Arşive kaldır&quot; dediğiniz dosyalar listede, sayılarda ve aramada görünmez; üstteki &quot;🗄 Arşiv&quot; düğmesinden PIN ile açılır. Dosyalar yerinde kalır; Windows Gezgini'nde görünmeye devam eder. PIN unutulursa sıfırlanamaz."/>
+        <Button Content="PIN'i değiştir…" HorizontalAlignment="Left" Margin="0,6,0,0" Click="ChangePin_Click"/>
+
         <TextBlock Text="Dosya bilgileri" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <CheckBox IsChecked="{Binding WriteToFiles}" Margin="0,6,0,0" Foreground="{StaticResource Text}">
             <TextBlock Text="Puan, sanatçı, tür, grup, etiket ve başlığı dosyanın Windows özelliklerine de yaz (Özellikler &gt; Ayrıntılar)" TextWrapping="Wrap"/>

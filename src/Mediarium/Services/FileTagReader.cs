@@ -37,8 +37,10 @@ public static class FileTagReader
             Put(m, Fields.Genre, t.Genres, folders);
             Put(m, Fields.Group, string.IsNullOrWhiteSpace(t.Group) ? Array.Empty<string>() : t.Group!.Split(';'), folders);
             // Photos: people and album are also stored as keywords (for other programs); they are not real tags here.
+            // PNG/HEIC keep their people only as keywords, so the app's own people for the photo count too.
             var tags = m.IsPhoto
                 ? t.Tags.Where(k => !t.Artists.Contains(k, StringComparer.OrdinalIgnoreCase)
+                                    && !m.Get(Fields.Artist).Contains(k, StringComparer.OrdinalIgnoreCase)
                                     && !m.Get(Fields.Album).Contains(k, StringComparer.OrdinalIgnoreCase)).ToArray()
                 : t.Tags;
             Put(m, Fields.Tag, tags, folders);
@@ -46,6 +48,7 @@ public static class FileTagReader
             m.FileRating = Math.Clamp(t.Rating, 0, 5);
             m.Taken = t.Taken;
             m.Camera = t.Camera;
+            if (t.Faces.Length > 0) m.FileValues[Fields.Faces] = t.Faces.Select(f => f.Serialize()).ToList();
             if (m.IsAudio)
             {
                 if (!string.IsNullOrWhiteSpace(t.Title) && !IsJunk(t.Title.Trim())) m.FileValues[Fields.FileTitle] = new() { t.Title.Trim() };

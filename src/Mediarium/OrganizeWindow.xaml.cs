@@ -34,31 +34,41 @@ public partial class OrganizeWindow : Window
         _vm.MusicTemplate = MusicTemplateBox.Text;
         _plans = _vm.PlanOrganize(_items);
         PlanGrid.ItemsSource = _plans;
-        var inPlace = _items.Count(m => !m.Missing) - _plans.Count;
+        var moving = _plans.Count(p => p.Moves);
+        var links = _plans.Sum(p => p.Shortcuts.Count);
+        var inPlace = _items.Count(m => !m.Missing) - moving;
         Summary.Text = _plans.Count == 0
             ? $"{_scope}: {_items.Count:N0} dosyanın hepsi zaten yerinde."
-            : $"{_scope}: {_items.Count:N0} dosyadan {_plans.Count:N0} tanesi taşınacak, {inPlace:N0} tanesi zaten yerinde.";
-        MoveButton.Content = _plans.Count == 0 ? "Taşı" : $"{_plans.Count:N0} dosyayı taşı";
+            : $"{_scope}: {_items.Count:N0} dosyadan {moving:N0} tanesi taşınacak, {inPlace:N0} tanesi zaten yerinde."
+              + (links > 0 ? $" Diğer sanatçıların klasörlerine {links:N0} kısayol eklenecek." : "");
+        MoveButton.Content = ButtonText(moving, links);
         MoveButton.IsEnabled = _plans.Count > 0;
         UndoInfo.Text = _vm.UndoText ?? "";
         UndoButton.IsEnabled = _vm.UndoText != null;
     }
+
+    private static string ButtonText(int moving, int links) =>
+        moving > 0 ? $"{moving:N0} dosyayı taşı" : links > 0 ? $"{links:N0} kısayolu ekle" : "Taşı";
 
     private void Refresh_Click(object sender, RoutedEventArgs e) => BuildPlan();
 
     private async void Move_Click(object sender, RoutedEventArgs e)
     {
         if (_plans.Count == 0) return;
+        var moving = _plans.Count(p => p.Moves);
+        var links = _plans.Sum(p => p.Shortcuts.Count);
+        var what = (moving > 0 ? $"{moving:N0} dosya yeni klasörlerine taşınacak." : "")
+                   + (links > 0 ? (moving > 0 ? " " : "") + $"Diğer sanatçıların klasörlerine {links:N0} kısayol eklenecek." : "");
         if (!ConfirmWindow.Ask(this, "Klasörleri düzenle",
-                $"{_plans.Count:N0} dosya yeni klasörlerine taşınacak.\n\nBu işlemi daha sonra \"Son düzenlemeyi geri al\" ile geri alabilirsiniz.",
-                $"{_plans.Count:N0} dosyayı taşı"))
+                what + "\n\nBu işlemi daha sonra \"Son düzenlemeyi geri al\" ile geri alabilirsiniz.",
+                ButtonText(moving, links)))
             return;
         await RunAsync(() => _vm.OrganizeAsync(_plans));
     }
 
     private async void Undo_Click(object sender, RoutedEventArgs e)
     {
-        if (!ConfirmWindow.Ask(this, "Geri al", $"{_vm.UndoText}\n\nBu düzenlemede taşınan dosyalar eski yerlerine geri taşınsın mı?", "Geri al"))
+        if (!ConfirmWindow.Ask(this, "Geri al", $"{_vm.UndoText}\n\nBu düzenlemede taşınan dosyalar eski yerlerine geri taşınsın, eklenen kısayollar silinsin mi?", "Geri al"))
             return;
         await RunAsync(_vm.UndoOrganizeAsync);
     }

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Mediarium.Models;
 
 namespace Mediarium.Services;
 
@@ -20,6 +21,8 @@ public sealed class FileTags
     public int Track;
     public int Year;
     public string[] AlbumArtists = Array.Empty<string>();
+    /// <summary>Photos: named face boxes (written with the people; read back from MWG/Microsoft regions).</summary>
+    public FaceBox[] Faces = Array.Empty<FaceBox>();
 }
 
 /// <summary>
@@ -33,8 +36,15 @@ public static class FileTagWriter
     public static readonly HashSet<string> WritableExt = new(StringComparer.OrdinalIgnoreCase)
         { ".mp4", ".m4v", ".mov", ".wmv", ".asf" };
 
-    /// <summary>Pictures whose tags Windows can write (EXIF/XMP). Tested: JPEG.</summary>
-    public static readonly HashSet<string> WritablePhotoExt = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".jpe", ".tif", ".tiff" };
+    /// <summary>Pictures whose tags Windows can write (EXIF/XMP). Tested: JPEG, PNG, HEIC.</summary>
+    public static readonly HashSet<string> WritablePhotoExt = new(StringComparer.OrdinalIgnoreCase)
+        { ".jpg", ".jpeg", ".jpe", ".tif", ".tiff", ".png", ".heic", ".heif" };
+
+    /// <summary>
+    /// Pictures Windows saves by rewriting the whole file (PNG is re-compressed; HEIC needs Microsoft's HEIF add-on).
+    /// These are written to a copy first and only put in place when the copy's pixels are exactly the original's.
+    /// </summary>
+    private static readonly HashSet<string> CheckedPhotoExt = new(StringComparer.OrdinalIgnoreCase) { ".png", ".heic", ".heif" };
 
     /// <summary>Music files Windows has a writable property handler for.</summary>
     public static readonly HashSet<string> WritableAudioExt = new(StringComparer.OrdinalIgnoreCase) { ".mp3", ".m4a", ".wma", ".flac" };
@@ -73,9 +83,40 @@ public static class FileTagWriter
     public static void Write(string path, FileTags t)
     {
         var photoPeople = false;
+        if (CheckedPhotoExt.Contains(Path.GetExtension(path))) { WriteChecked(path, t); return; }
         WriteWithWindows(path, t, ref photoPeople);
         // People in a JPEG (three standards; skipped when already exactly there).
-        if (photoPeople && PhotoPeople.CanWrite(path)) PhotoPeople.Write(path, t.Artists);
+        if (photoPeople && PhotoPeople.CanWrite(path)) PhotoPeople.Write(path, t.Artists, t.Faces);
+    }
+
+    /// <summary>Name start of the copy a PNG/HEIC is written to (the scanner skips it).</summary>
+    public const string TempPrefix = "~mediarium-";
+
+    /// <summary>
+    /// PNG/HEIC: the tags go into a copy next to the original (same extension, so Windows treats it the same);
+    /// the original is replaced only if the copy shows exactly the same picture. Otherwise the original is untouched.
+    /// Their people are written as keywords only (these formats have no place Windows or other programs read them from).
+    /// </summary>
+    private static void WriteChecked(string path, FileTags t)
+    {
+        var temp = Path.Combine(Path.GetDirectoryName(path)!, $"{TempPrefix}{Guid.NewGuid():N}{Path.GetExtension(path)}");
+        try
+        {
+            File.Copy(path, temp);
+            File.SetAttributes(temp, FileAttributes.Hidden);
+            var ignored = false;
+            WriteWithWindows(temp, t, ref ignored);
+            bool same;
+            try { same = PhotoPeople.SamePixels(path, temp); }
+            catch (Exception ex) { throw new IOException("Fotoğraf yazıldıktan sonra açılıp kontrol edilemedi; fotoğraf değiştirilmedi. " + ex.Message); }
+            if (!same) throw new IOException("Fotoğrafın görüntüsü değişecekti; fotoğraf değiştirilmedi.");
+            File.SetAttributes(temp, FileAttributes.Normal);
+            File.Replace(temp, path, null); // keeps the original's creation date and attributes
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) { File.SetAttributes(temp, FileAttributes.Normal); File.Delete(temp); } } catch { }
+        }
     }
 
     private static void WriteWithWindows(string path, FileTags t, ref bool photoPeople)
@@ -145,8 +186,9 @@ public static class FileTagWriter
                 // Also people tagged in other programs (MWG regions, IPTC Person In Image).
                 try
                 {
-                    var extra = PhotoPeople.Read(path).All;
-                    p.Artists = p.Artists.Concat(extra).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    var people = PhotoPeople.Read(path);
+                    p.Artists = p.Artists.Concat(people.All).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    p.Faces = people.Faces.ToArray();
                 }
                 catch { /* not a format WIC reads metadata from */ }
                 return p;

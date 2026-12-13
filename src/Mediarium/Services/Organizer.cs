@@ -12,8 +12,17 @@ public sealed class MovePlan
     public required string To { get; init; }
     public List<(string From, string To)> SideFiles { get; } = new();
 
+    /// <summary>Shortcuts to make in the other artists' folders ("Sanatçı 2\Albüm\Başlık.lnk"), pointing at the file.</summary>
+    public List<string> Shortcuts { get; } = new();
+
+    /// <summary>False when the file stays where it is and only shortcuts are added.</summary>
+    public bool Moves => !string.Equals(From, To, StringComparison.Ordinal);
+
     public string FromRelative => Path.GetRelativePath(Root, From);
-    public string ToRelative => Path.GetRelativePath(Root, To);
+    public string ToRelative => Moves ? Path.GetRelativePath(Root, To) : "(yerinde kalır)";
+
+    /// <summary>The folders the shortcuts go into, for the lists.</summary>
+    public string ShortcutsText => string.Join(", ", Shortcuts.Select(l => Path.GetRelativePath(Root, Path.GetDirectoryName(l)!)));
     public string Name => Item.FileName;
 }
 
@@ -22,11 +31,14 @@ public sealed record MoveRecord(long MediaId, string Kind, string OldPath, strin
 
 /// <summary>
 /// iTunes-style folder organizing. Works out where each file belongs from a folder template
-/// ("{Sanatçı}\{Albüm}\{Başlık}"), and moves files there. Planning never touches the disk.
+/// ("{Sanatçı}\{Grup}\{Albüm}\{Başlık}"), and moves files there. Planning never touches the disk.
 /// </summary>
 public static class Organizer
 {
-    public const string DefaultVideoTemplate = @"{Sanatçı}\{Albüm}\{Başlık}";
+    /// <summary>A group (when given) is a folder inside the artist's; an empty part is left out.</summary>
+    public const string DefaultVideoTemplate = @"{Sanatçı}\{Grup}\{Albüm}\{Başlık}";
+    /// <summary>The default before the group level (v0.5–0.6); a library still on it moves to the new default.</summary>
+    public const string OldVideoTemplate = @"{Sanatçı}\{Albüm}\{Başlık}";
     public const string DefaultPhotoTemplate = @"{Yıl}\{Albüm}\{Dosya}";
     public const string DefaultMusicTemplate = @"{Sanatçı}\{Albüm}\{Parça} {Başlık}";
     public const string UnknownArtist = "Bilinmeyen Sanatçı";
@@ -36,29 +48,85 @@ public static class Organizer
     private static readonly HashSet<string> SideExt = new(StringComparer.OrdinalIgnoreCase)
         { ".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup", ".nfo", ".lrc" };
 
-    /// <summary>Works out the target of every item; items already in place are left out.</summary>
+    /// <summary>
+    /// Works out the target of every item; items already in place (with all their shortcuts) are left out.
+    /// A file with several artists goes to the first artist's folder; the others get a shortcut to it in theirs.
+    /// </summary>
+    /// <param name="shortcutsTo">Shortcuts already known to point at a file (from the last scan).</param>
     public static List<MovePlan> Plan(IEnumerable<MediaItem> items, Func<MediaItem, string?> rootOf,
-        Func<MediaItem, string> templateOf)
+        Func<MediaItem, string> templateOf, Func<string, IReadOnlyList<string>>? shortcutsTo = null)
     {
         var plans = new List<MovePlan>();
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // targets already handed out in this plan
+        var takenLinks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in items)
         {
             if (m.Missing || !File.Exists(m.Path)) continue;
             var root = rootOf(m);
             if (root == null) continue;
-            var target = Path.Combine(root, RelativeTarget(m, templateOf(m)));
-            if (string.Equals(target, m.Path, StringComparison.Ordinal)) continue; // already exactly there
-            if (!string.Equals(target, m.Path, StringComparison.OrdinalIgnoreCase))
+            var template = templateOf(m);
+            var target = Path.Combine(root, RelativeTarget(m, template));
+            var inPlace = string.Equals(target, m.Path, StringComparison.Ordinal); // already exactly there
+            if (!inPlace && !string.Equals(target, m.Path, StringComparison.OrdinalIgnoreCase))
                 target = FreeName(target, taken);
-            taken.Add(target);
 
             var plan = new MovePlan { Item = m, Root = root, From = m.Path, To = target };
-            if (!m.IsPhoto) AddSideFiles(plan);
+            plan.Shortcuts.AddRange(OtherArtistShortcuts(m, root, template, target, shortcutsTo?.Invoke(m.Path) ?? Array.Empty<string>(), takenLinks));
+            if (inPlace && plan.Shortcuts.Count == 0) continue;
+            taken.Add(target);
+            if (!m.IsPhoto && plan.Moves) AddSideFiles(plan);
             plans.Add(plan);
         }
-        AddCovers(plans, items);
+        AddCovers(plans.Where(p => p.Moves).ToList(), items);
         return plans;
+    }
+
+    /// <summary>
+    /// Where the file belongs, with the folders of its other artists: changes when an artist is added or removed,
+    /// so the move (or the new shortcut) is offered after an edit.
+    /// </summary>
+    public static string PlaceKey(MediaItem m, string template) =>
+        string.Join("|", OtherArtists(m, template).Select(a => RelativeTarget(m, template, a)).Prepend(RelativeTarget(m, template)));
+
+    /// <summary>The second and later artists, when the template sorts by artist.</summary>
+    private static IEnumerable<string> OtherArtists(MediaItem m, string template) =>
+        !template.Contains("{Sanatçı}", StringComparison.OrdinalIgnoreCase) ? Enumerable.Empty<string>()
+            : m.Get(Fields.Artist).Select(a => a.Trim()).Where(a => a.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1);
+
+    /// <summary>
+    /// A shortcut for each further artist, in the folder the file would have with that artist first
+    /// ("Sanatçı 2\Albüm\Başlık.lnk"). None where the folder is the file's own or already has a shortcut to it.
+    /// </summary>
+    private static List<string> OtherArtistShortcuts(MediaItem m, string root, string template, string target,
+        IReadOnlyList<string> existing, HashSet<string> takenLinks)
+    {
+        var list = new List<string>();
+        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetDirectoryName(target)! };
+        foreach (var artist in OtherArtists(m, template))
+        {
+            var dir = Path.GetDirectoryName(Path.Combine(root, RelativeTarget(m, template, artist)))!;
+            if (!dirs.Add(dir)) continue; // the artist's name only changes the file name, or two names make the same folder
+            if (existing.Any(l => string.Equals(Path.GetDirectoryName(l), dir, StringComparison.OrdinalIgnoreCase))) continue;
+            var lnk = FreeLink(Path.Combine(dir, Path.GetFileNameWithoutExtension(target) + ".lnk"), m.Path, takenLinks);
+            if (lnk == null) continue; // there is one already
+            takenLinks.Add(lnk);
+            list.Add(lnk);
+        }
+        return list;
+    }
+
+    /// <summary>"Başlık.lnk", or "Başlık (2).lnk" when that name is taken by a shortcut to another file; null if it already points at this file.</summary>
+    private static string? FreeLink(string lnk, string file, HashSet<string> taken)
+    {
+        var dir = Path.GetDirectoryName(lnk)!;
+        var name = Path.GetFileNameWithoutExtension(lnk);
+        for (int n = 1; ; n++)
+        {
+            var candidate = n == 1 ? lnk : Path.Combine(dir, $"{name} ({n}).lnk");
+            if (taken.Contains(candidate)) continue;
+            if (!File.Exists(candidate)) return candidate;
+            if (string.Equals(ShortcutReader.GetTarget(candidate), file, StringComparison.OrdinalIgnoreCase)) return null;
+        }
     }
 
     /// <summary>
@@ -101,7 +169,8 @@ public static class Organizer
     }
 
     /// <summary>"Sanatçı\Albüm\Başlık.mkv" for one item (empty parts are dropped).</summary>
-    public static string RelativeTarget(MediaItem m, string template)
+    /// <param name="artist">Use this artist instead of the first one (for the other artists' shortcuts).</param>
+    public static string RelativeTarget(MediaItem m, string template, string? artist = null)
     {
         var ext = Path.GetExtension(m.FileName);
         var parts = template.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
@@ -110,7 +179,7 @@ public static class Organizer
         for (int i = 0; i < parts.Length; i++)
         {
             var isLast = i == parts.Length - 1;
-            var text = Fill(parts[i], m);
+            var text = Fill(parts[i], m, artist);
             if (isLast)
             {
                 // The last part names the file; {Dosya} keeps the original name, the rest get the extension added.
@@ -129,10 +198,10 @@ public static class Organizer
         return Path.Combine(folders.ToArray());
     }
 
-    private static string Fill(string part, MediaItem m)
+    private static string Fill(string part, MediaItem m, string? artistOverride = null)
     {
         string First(string field) => m.Get(field).FirstOrDefault() ?? "";
-        var artist = First(Fields.Artist);
+        var artist = artistOverride ?? First(Fields.Artist);
         var album = First(Fields.Album);
         // No year: the {Yıl} level is left out (no guessing from the file's date).
         var year = m.Year > 0 ? m.Year.ToString() : "";
@@ -221,32 +290,19 @@ public static class Organizer
             progress?.Report($"Taşınıyor… {++i:N0} / {plans.Count:N0}");
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(p.To)!);
-                MoveFile(p.From, p.To);
-                done.Add(new MoveRecord(p.Item.Id, "file", p.From, p.To));
-                foreach (var (from, to) in p.SideFiles)
+                if (p.Moves) MoveOne(p, shortcutsTo, done, errors, emptied);
+                // The other artists' folders get a shortcut to the file (in its new place).
+                foreach (var lnk in p.Shortcuts)
                 {
                     try
                     {
-                        if (File.Exists(to)) continue; // never overwrite
-                        MoveFile(from, to);
-                        done.Add(new MoveRecord(p.Item.Id, "side", from, to));
-                    }
-                    catch (Exception ex) { errors.Add($"{Path.GetFileName(from)}: {ex.Message}"); }
-                }
-                foreach (var lnk in shortcutsTo(p.From))
-                {
-                    try
-                    {
-                        if (ShortcutReader.GetTarget(lnk) is { } t && string.Equals(t, p.From, StringComparison.OrdinalIgnoreCase))
-                        {
-                            SetShortcutTarget(lnk, p.To);
-                            done.Add(new MoveRecord(p.Item.Id, "lnk", lnk + "|" + p.From, lnk + "|" + p.To));
-                        }
+                        if (File.Exists(lnk)) continue; // never overwrite
+                        Directory.CreateDirectory(Path.GetDirectoryName(lnk)!);
+                        ShortcutWriter.Create(lnk, p.To);
+                        done.Add(new MoveRecord(p.Item.Id, "newlnk", p.To, lnk));
                     }
                     catch (Exception ex) { errors.Add($"{Path.GetFileName(lnk)}: {ex.Message}"); }
                 }
-                emptied.Add(Path.GetDirectoryName(p.From)!);
             }
             catch (Exception ex) { errors.Add($"{p.Name}: {ex.Message}"); }
         }
@@ -254,17 +310,59 @@ public static class Organizer
         return (done, errors);
     }
 
+    private static void MoveOne(MovePlan p, Func<string, IReadOnlyList<string>> shortcutsTo, List<MoveRecord> done,
+        List<string> errors, HashSet<string> emptied)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(p.To)!);
+        MoveFile(p.From, p.To);
+        done.Add(new MoveRecord(p.Item.Id, "file", p.From, p.To));
+        foreach (var (from, to) in p.SideFiles)
+        {
+            try
+            {
+                if (File.Exists(to)) continue; // never overwrite
+                MoveFile(from, to);
+                done.Add(new MoveRecord(p.Item.Id, "side", from, to));
+            }
+            catch (Exception ex) { errors.Add($"{Path.GetFileName(from)}: {ex.Message}"); }
+        }
+        foreach (var lnk in shortcutsTo(p.From))
+        {
+            try
+            {
+                if (ShortcutReader.GetTarget(lnk) is { } t && string.Equals(t, p.From, StringComparison.OrdinalIgnoreCase))
+                {
+                    SetShortcutTarget(lnk, p.To);
+                    done.Add(new MoveRecord(p.Item.Id, "lnk", lnk + "|" + p.From, lnk + "|" + p.To));
+                }
+            }
+            catch (Exception ex) { errors.Add($"{Path.GetFileName(lnk)}: {ex.Message}"); }
+        }
+        emptied.Add(Path.GetDirectoryName(p.From)!);
+    }
+
     /// <summary>Puts the files of an earlier organize back where they were.</summary>
-    public static (int restored, List<string> errors) Undo(IReadOnlyList<MoveRecord> records, IEnumerable<string> roots)
+    public static (int restored, int removedLinks, List<string> errors) Undo(IReadOnlyList<MoveRecord> records, IEnumerable<string> roots)
     {
         var errors = new List<string>();
-        int restored = 0;
+        int restored = 0, removedLinks = 0;
         var emptied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // Files first, shortcuts last: Windows only writes a complete shortcut when the file it points to exists.
         foreach (var r in records.Reverse().OrderBy(r => r.Kind == "lnk" ? 1 : 0))
         {
             try
             {
+                if (r.Kind == "newlnk")
+                {
+                    // A shortcut the organize made: removed, unless it has since been pointed somewhere else.
+                    if (File.Exists(r.NewPath) && string.Equals(ShortcutReader.GetTarget(r.NewPath), r.OldPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Delete(r.NewPath);
+                        removedLinks++;
+                        emptied.Add(Path.GetDirectoryName(r.NewPath)!);
+                    }
+                    continue;
+                }
                 if (r.Kind == "lnk")
                 {
                     var lnk = r.OldPath.Split('|')[0];
@@ -282,7 +380,7 @@ public static class Organizer
             catch (Exception ex) { errors.Add($"{Path.GetFileName(r.NewPath)}: {ex.Message}"); }
         }
         foreach (var dir in emptied) RemoveEmptyFolders(dir, roots);
-        return (restored, errors);
+        return (restored, removedLinks, errors);
     }
 
     /// <summary>Same-volume move; a change only in upper/lower case goes through a temporary name.</summary>

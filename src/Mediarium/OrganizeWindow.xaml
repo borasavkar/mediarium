@@ -48,7 +48,7 @@
                        TextTrimming="CharacterEllipsis"/>
         </DockPanel>
         <TextBlock DockPanel.Dock="Bottom" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
-                   Text="Taşımadan önce bu dosyaların sanatçı, tür, grup, albüm, etiket ve puan bilgileri dosyanın kendi bilgisi olarak sabitlenir; klasör adları değişse de kaybolmaz. Altyazılar (.srt, .ass…), .nfo ve şarkı sözü (.lrc) dosyaları kendi dosyasıyla birlikte taşınır; kapak resmi ve klasörün .nfo dosyası, klasördeki bütün videolar (şarkılar) başka video (şarkı) olmayan aynı klasöre gidiyorsa onlarla gider. O dosyaları gösteren kısayollar güncellenir, boşalan klasörler silinir. Hiçbir dosyanın üzerine yazılmaz; aynı ad varsa sonuna (2) eklenir."/>
+                   Text="Taşımadan önce bu dosyaların sanatçı, tür, grup, albüm, etiket ve puan bilgileri dosyanın kendi bilgisi olarak sabitlenir; klasör adları değişse de kaybolmaz. Altyazılar (.srt, .ass…), .nfo ve şarkı sözü (.lrc) dosyaları kendi dosyasıyla birlikte taşınır; kapak resmi ve klasörün .nfo dosyası, klasördeki bütün videolar (şarkılar) başka video (şarkı) olmayan aynı klasöre gidiyorsa onlarla gider. Birden fazla sanatçısı olan dosya ilk sanatçının klasörüne gider, diğer sanatçıların klasörlerine ona giden bir kısayol eklenir. O dosyaları gösteren kısayollar güncellenir, boşalan klasörler silinir. Hiçbir dosyanın üzerine yazılmaz; aynı ad varsa sonuna (2) eklenir."/>
 
         <!-- preview -->
         <DataGrid x:Name="PlanGrid" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="None"
@@ -95,6 +95,7 @@
                 <DataGridTextColumn Header="Şu anki yer" Binding="{Binding FromRelative}" Width="*" ElementStyle="{StaticResource Cell}"/>
                 <DataGridTextColumn Header="→ Yeni yer" Binding="{Binding ToRelative}" Width="*" ElementStyle="{StaticResource Cell}"/>
                 <DataGridTextColumn Header="Yanındakiler" Binding="{Binding SideFiles.Count}" Width="90" ElementStyle="{StaticResource Cell}"/>
+                <DataGridTextColumn Header="Kısayol (diğer sanatçılar)" Binding="{Binding ShortcutsText}" Width="0.6*" ElementStyle="{StaticResource Cell}"/>
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

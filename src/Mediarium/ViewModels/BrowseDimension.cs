@@ -30,11 +30,19 @@ public sealed class BrowseDimension : Observable
     /// <summary>Selection key of the entry that matches items with no value at all.</summary>
     public const string NoneKey = "\u0001none";
 
-    public BrowseDimension(string key, string title, string noneTitle) { Key = key; Title = title; NoneTitle = noneTitle; }
+    public BrowseDimension(string key, string title, string noneTitle, string? photoTitle = null, string? photoNoneTitle = null)
+    {
+        Key = key; _title = title; _noneTitle = noneTitle; _photoTitle = photoTitle; _photoNoneTitle = photoNoneTitle;
+    }
+    private readonly string _title, _noneTitle;
+    private readonly string? _photoTitle, _photoNoneTitle;
     public string Key { get; }
-    public string Title { get; }
+
+    /// <summary>True while only photos are shown: the artist list is then the list of people in the photos.</summary>
+    public bool ForPhotos { get; set; }
+    public string Title => ForPhotos && _photoTitle != null ? _photoTitle : _title;
     /// <summary>"(Sanatçısı olmayan)" and so on.</summary>
-    public string NoneTitle { get; }
+    public string NoneTitle => ForPhotos && _photoNoneTitle != null ? _photoNoneTitle : _noneTitle;
     public bool IsFolder => Key == FolderKey;
 
     public HashSet<string> Selected { get; } = new(StringComparer.OrdinalIgnoreCase);
