@@ -35,6 +35,33 @@ public sealed class MediaItem : INotifyPropertyChanged
     public long Id { get; set; }
     public string Path { get; set; } = "";
     public string RelativeDir { get; set; } = "";
+
+    private string[]? _folders;
+    private (string, string) _foldersFor;
+    private IReadOnlyList<string> _linkFolders = Array.Empty<string>();
+    /// <summary>Full paths of the library folders that hold a shortcut to this item (with their parent folders).</summary>
+    public IReadOnlyList<string> LinkFolders { get => _linkFolders; set { _linkFolders = value; _folders = null; } }
+
+    /// <summary>Full paths of every library folder this item is in, directly or through a shortcut; the library folder itself is not listed.</summary>
+    public IReadOnlyList<string> FolderPaths
+    {
+        get
+        {
+            if (_folders != null && _foldersFor == (Path, RelativeDir)) return _folders;
+            _foldersFor = (Path, RelativeDir);
+            var own = RelativeDir.Length == 0 ? Array.Empty<string>()
+                : WithParents(System.IO.Path.GetDirectoryName(Path) ?? "", RelativeDir.Count(c => c == '\\') + 1);
+            return _folders = own.Concat(LinkFolders).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+    }
+
+    /// <summary>The folder and its parents, <paramref name="levels"/> folders in total.</summary>
+    public static string[] WithParents(string dir, int levels)
+    {
+        var list = new List<string>();
+        for (string? d = dir; levels > 0 && !string.IsNullOrEmpty(d); levels--, d = System.IO.Path.GetDirectoryName(d)) list.Add(d);
+        return list.ToArray();
+    }
     public string FileName { get; set; } = "";
     public string Extension { get; set; } = "";
     public MediaKind Kind { get; set; }
@@ -184,7 +211,8 @@ public sealed class MediaItem : INotifyPropertyChanged
     public void RefreshComputed()
     {
         RebuildMerged();
-        SearchText = string.Join(' ', Title, FileName, RelativeDir, Artists, Genres, Groups, Albums, Tags).ToLowerInvariant();
+        SearchText = string.Join(' ', Title, FileName, RelativeDir, Artists, Genres, Groups, Albums, Tags);
+        SearchText = TextFold.Fold(SearchText);
         Notify(nameof(Title)); Notify(nameof(Artists)); Notify(nameof(Genres));
         Notify(nameof(Groups)); Notify(nameof(Tags)); Notify(nameof(Albums));
         Notify(nameof(TakenText)); Notify(nameof(Camera)); Notify(nameof(TakenInfo)); Notify(nameof(CameraInfo));

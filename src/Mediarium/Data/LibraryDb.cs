@@ -468,6 +468,20 @@ public sealed class LibraryDb : IDisposable
     /// <summary>True once a scan has stored the shortcut list (older databases don't have it yet).</summary>
     public bool HasShortcutIndex => GetSetting("shortcut_index") == "1";
 
+    /// <summary>Every shortcut found by the last scan: the video it points to and the .lnk file.</summary>
+    public List<(string Target, string Lnk)> AllShortcuts()
+    {
+        lock (_lock)
+        {
+            using var c = _cn.CreateCommand();
+            c.CommandText = "SELECT target, lnk FROM shortcut";
+            using var r = c.ExecuteReader();
+            var list = new List<(string, string)>();
+            while (r.Read()) list.Add((r.GetString(0), r.GetString(1)));
+            return list;
+        }
+    }
+
     public List<string> ShortcutsTo(string target)
     {
         lock (_lock)

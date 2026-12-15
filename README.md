@@ -24,6 +24,7 @@ Büyük video, fotoğraf ve müzik arşivleri için hızlı ve hafif bir Windows
 - **Klasörlerin anlamını siz belirlersiniz:** Klasör listesinde sağ tıklayıp "Sanatçı / Tür / Grup / Albüm / Etiket / Yok say" seçeneklerinden birini seçersiniz.
 - **iTunes tarzı gezinme ve puanlama:**
   - Listelerde Ctrl ile birden fazla değer seçilebilir; sayılar diğer filtrelere göre güncellenir.
+  - Tek bir klasörü bulmak için arama kutusuna adını yazmak yeterli: adı uyan klasörler yerleriyle birlikte kutunun altında çıkar, tıklayınca yalnız o klasör (alt klasörleriyle) gösterilir. Aynı adlı klasörler "Klasör" listesinde arayınca da tek tek seçilebilir. Aramada büyük/küçük harf ve i/ı/İ farkı önemsizdir.
   - Her listenin başındaki "(Sanatçısı olmayan)", "(Albümü olmayan)" gibi satırlar bilgisi eksik dosyaları bulmayı kolaylaştırır.
   - "Puan" listesi tam yıldız sayısına göre süzer (örneğin yalnız 3 yıldızlılar ya da puansızlar; Ctrl ile birkaçı birden). Araç çubuğundaki "Puan ≥" ise en az o kadar yıldızı olanları gösterir.
   - Puan sütununda silik yıldızlar görünür; fareyle üzerine gelince vereceğiniz puan yanar, tıklayınca kaydedilir. 1–5 ve 0 tuşları da çalışır.

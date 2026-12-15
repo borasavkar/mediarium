@@ -325,6 +325,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             }
             return list;
         });
+        ApplyShortcutFolders();
         ForgetArchivedThumbs(); // in case the app was not closed properly while the archive was open
         Refresh();
         Status = _all.Count == 0
@@ -383,6 +384,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             }, ct);
             // Safety net: if two items ended up on the same database row, keep the one the app already had.
             _all = snapshot.GroupBy(m => m.Id).SelectMany(g => g.Key > 0 ? g.Take(1) : g).ToList();
+            ApplyShortcutFolders();
             if (!auto || !result.NothingChanged)
             {
                 BackgroundRefresh = auto;
@@ -658,7 +660,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         return true;
     }
 
-    private string[] SearchWords() => _search.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    private string[] SearchWords() => TextFold.Fold(_search).Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
     public void Refresh()
     {
@@ -668,7 +670,65 @@ public sealed partial class MainViewModel : Observable, IDisposable
 
         // Counts in each list reflect the other active filters (like iTunes' column browser).
         foreach (var d in Dimensions) RefreshList(d, words);
+        FolderHits = words.Length == 0 ? new() : FindFolders();
         Notify(nameof(CountText));
+    }
+
+    // ---------- folders found by the search box ----------
+    private List<BrowseEntry> _folderHits = new();
+    /// <summary>Folders whose own name matches the search box, offered under it; best match first.</summary>
+    public List<BrowseEntry> FolderHits { get => _folderHits; private set => Set(ref _folderHits, value); }
+
+    private List<BrowseEntry> FindFolders()
+    {
+        var text = TextFold.Fold(_search.Trim());
+        var folders = Dimensions.First(d => d.IsFolder);
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in _all)
+            if (PassesExcept(m, folders, Array.Empty<string>()))
+                foreach (var p in m.FolderPaths) counts[p] = counts.TryGetValue(p, out var c) ? c + 1 : 1;
+        var sameName = counts.Keys.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key!, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        return counts.Select(kv => (Path: kv.Key, Name: Path.GetFileName(kv.Key), Count: kv.Value))
+            .Select(f => (f.Path, f.Name, f.Count, Rank: BrowseDimension.MatchRank(f.Name, text)))
+            .Where(f => f.Rank < BrowseDimension.NoMatch)
+            .OrderBy(f => f.Rank).ThenBy(f => f.Path.Count(c => c == '\\')).ThenByDescending(f => f.Count).ThenBy(f => f.Path, NaturalComparer.Instance)
+            .Take(8)
+            .Select(f => new BrowseEntry(sameName[f.Name] > 1 ? f.Path : f.Name, f.Count, PlaceOf(f.Path), f.Name))
+            .ToList();
+    }
+
+    /// <summary>Where a folder is, starting at the library folder: "Videos\Tarkan" for "E:\Videos\Tarkan\Live".</summary>
+    private string PlaceOf(string folder)
+    {
+        var parent = Path.GetDirectoryName(folder) ?? "";
+        var above = AllRootPaths.FirstOrDefault(r => SameOrInside(folder, r)) is { } root ? Path.GetDirectoryName(root.TrimEnd('\\')) : null;
+        return string.IsNullOrEmpty(above) ? parent : parent[above.Length..].TrimStart('\\');
+    }
+
+    /// <summary>Shows only the chosen folder; the search text is dropped, the other filters stay.</summary>
+    public void PickFolder(BrowseEntry hit)
+    {
+        var folders = Dimensions.First(d => d.IsFolder);
+        _search = ""; Notify(nameof(SearchText));
+        folders.FilterText = "";
+        folders.Selected.Clear();
+        folders.Selected.Add(hit.Name);
+        CurrentDimension = folders;
+        Refresh();
+    }
+
+    /// <summary>Tells each item which folders hold a shortcut to it (from the last scan).</summary>
+    private void ApplyShortcutFolders()
+    {
+        var roots = AllRootPaths.Select(r => r.TrimEnd('\\')).ToList();
+        var byTarget = _db.AllShortcuts().ToLookup(s => s.Target, s => Path.GetDirectoryName(s.Lnk) ?? "", StringComparer.OrdinalIgnoreCase);
+        foreach (var m in _all)
+        {
+            var dirs = byTarget[m.Path].ToList();
+            if (dirs.Count == 0) { if (m.LinkFolders.Count > 0) m.LinkFolders = Array.Empty<string>(); continue; }
+            m.LinkFolders = dirs.SelectMany(d => roots.FirstOrDefault(r => SameOrInside(d, r)) is { } root
+                ? MediaItem.WithParents(d, d.Count(c => c == '\\') - root.Count(c => c == '\\')) : Array.Empty<string>()).ToList();
+        }
     }
 
     private void RefreshList(BrowseDimension d, string[] words)
@@ -686,16 +746,36 @@ public sealed partial class MainViewModel : Observable, IDisposable
             }
             if (!any) none++;
         }
-        foreach (var s in d.Selected) if (s != BrowseDimension.NoneKey) counts.TryAdd(s, 0);
+        foreach (var s in d.Selected) if (s != BrowseDimension.NoneKey && !BrowseDimension.IsPath(s)) counts.TryAdd(s, 0);
         var cmp = NaturalComparer.Instance;
         var entries = new List<BrowseEntry>();
         // "(Sanatçısı olmayan)" first, so files with missing information are easy to find.
         if (none > 0 || d.Selected.Contains(BrowseDimension.NoneKey))
             entries.Add(new BrowseEntry(BrowseDimension.NoneKey, none, null, d.NoneTitle));
+        if (d.IsFolder) { AddFolders(entries, counts, d, words); d.SetEntries(entries); d.RaiseHeader(); return; }
         entries.AddRange((d.IsRating ? counts.OrderByDescending(kv => kv.Key.Length) : counts.OrderBy(kv => kv.Key, cmp)) // most stars first
-            .Select(kv => new BrowseEntry(kv.Key, kv.Value, d.IsFolder ? RoleNote(kv.Key) : null)));
+            .Select(kv => new BrowseEntry(kv.Key, kv.Value, null)));
         d.SetEntries(entries);
         d.RaiseHeader();
+    }
+
+    /// <summary>The folder list: one entry per name and, where folders in different places share a name, one for each of them too.</summary>
+    private void AddFolders(List<BrowseEntry> entries, Dictionary<string, int> names, BrowseDimension d, string[] words)
+    {
+        var paths = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in _all)
+            if (PassesExcept(m, d, words))
+                foreach (var p in m.FolderPaths) paths[p] = paths.TryGetValue(p, out var c) ? c + 1 : 1;
+        foreach (var s in d.Selected.Where(BrowseDimension.IsPath)) { paths.TryAdd(s, 0); names.TryAdd(Path.GetFileName(s), 0); }
+        var places = paths.ToLookup(kv => Path.GetFileName(kv.Key), StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in names.OrderBy(kv => kv.Key, NaturalComparer.Instance))
+        {
+            var here = places[kv.Key].ToList();
+            entries.Add(new BrowseEntry(kv.Key, kv.Value, RoleNote(kv.Key) + (here.Count > 1 ? $" · {here.Count:N0} ayrı yerde, hepsi" : "")));
+            if (here.Count > 1 || here.Any(p => d.Selected.Contains(p.Key)))
+                entries.AddRange(here.OrderBy(p => p.Key.Count(c => c == '\\')).ThenBy(p => p.Key, NaturalComparer.Instance)
+                    .Select(p => new BrowseEntry(p.Key, p.Value, PlaceOf(p.Key), Path.GetFileName(p.Key))));
+        }
     }
 
     private string RoleNote(string folder)
@@ -1006,6 +1086,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             }
             _db.SaveScanned(items);
             if (done.Count > 0) _db.SaveMoveBatch(done);
+            ApplyShortcutFolders();
         }
         finally { _fileLock.Release(); }
 
@@ -1081,6 +1162,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             }
             _db.SaveScanned(changed);
             _db.DeleteMoveBatch(batch);
+            ApplyShortcutFolders();
         }
         finally { _fileLock.Release(); }
         Refresh();
@@ -1115,6 +1197,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 if (!string.Equals(oldPath, m.Path, StringComparison.Ordinal)) _db.RetargetShortcuts(oldPath, m.Path);
                 FolderRoles.Apply(m, _roles);
                 _db.SaveScanned(new[] { m });
+                ApplyShortcutFolders();
             }
             finally { _fileLock.Release(); }
             m.Notify(nameof(MediaItem.FileName));

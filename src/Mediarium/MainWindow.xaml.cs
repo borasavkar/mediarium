@@ -31,6 +31,7 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName is nameof(MainViewModel.Items) or nameof(MainViewModel.IsGridView)) { SwapItems(); ShowSortArrow(); }
             if (e.PropertyName == nameof(MainViewModel.Kind)) ShowColumnsForKind();
+            if (e.PropertyName == nameof(MainViewModel.FolderHits)) ShowFolderHits();
         };
         Loaded += async (_, _) =>
         {
@@ -49,6 +50,9 @@ public partial class MainWindow : Window
             if (!added && !_vm.HasLibrary) ChooseLibrary_Click(this, new RoutedEventArgs());
         };
         Closed += (_, _) => _vm.Dispose();
+        // A popup does not follow the window by itself.
+        LocationChanged += (_, _) => FolderPopup.IsOpen = false;
+        SizeChanged += (_, _) => FolderPopup.IsOpen = false;
         _vm.ConfirmMoveAfterEdit = AskMoveAfterEdit;
     }
 
@@ -151,6 +155,29 @@ public partial class MainWindow : Window
         if (sender is RadioButton { DataContext: BrowseDimension d }) _vm.CurrentDimension = d;
     }
 
+    // ---------- folders offered under the search box ----------
+    private void ShowFolderHits() => FolderPopup.IsOpen = SearchBox.IsKeyboardFocused && _vm.FolderHits.Count > 0;
+
+    private void SearchBox_FocusChanged(object sender, KeyboardFocusChangedEventArgs e) => ShowFolderHits();
+
+    private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || !FolderPopup.IsOpen) return;
+        FolderPopup.IsOpen = false;
+        e.Handled = true;
+    }
+
+    private void FolderHit_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not BrowseEntry hit) return;
+        FolderPopup.IsOpen = false;
+        _vm.PickFolder(hit);
+        // Show the folder list with the chosen folder in view.
+        if (DimTabs.ItemContainerGenerator.ContainerFromItem(_vm.CurrentDimension) is ContentPresenter { } tab
+            && VisualTreeHelper.GetChildrenCount(tab) > 0 && VisualTreeHelper.GetChild(tab, 0) is RadioButton rb) rb.IsChecked = true;
+        if (_vm.CurrentDimension.Visible.FirstOrDefault(x => x.IsSelected) is { } chosen) BrowseList.ScrollIntoView(chosen);
+    }
+
     private void BrowseList_MouseUp(object sender, MouseButtonEventArgs e)
     {
         if (FindParent<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext is not BrowseEntry entry) return;
@@ -174,21 +201,21 @@ public partial class MainWindow : Window
             menu.Items.Add(hide);
             return;
         }
-        if (entry == null || FolderRoles.IsRatingFolder(entry.Name))
+        if (entry == null || FolderRoles.IsRatingFolder(entry.FolderName))
         {
             e.Handled = true;
             return;
         }
-        menu.Items.Add(new MenuItem { Header = $"\"{entry.Name}\" klasörü ne anlama geliyor?", IsEnabled = false });
+        menu.Items.Add(new MenuItem { Header = $"\"{entry.FolderName}\" klasörü ne anlama geliyor?", IsEnabled = false });
         menu.Items.Add(new Separator());
         foreach (var role in new[] { FolderRole.Artist, FolderRole.Genre, FolderRole.Group, FolderRole.Album, FolderRole.Tag, FolderRole.Ignore, FolderRole.Auto })
         {
             var item = new MenuItem
             {
                 Header = Capitalize(MainViewModel.RoleName(role)),
-                IsChecked = _vm.RoleOf(entry.Name) == role, // shows the folder's current meaning
+                IsChecked = _vm.RoleOf(entry.FolderName) == role, // shows the folder's current meaning
             };
-            item.Click += (_, _) => _vm.SetRole(entry.Name, role);
+            item.Click += (_, _) => _vm.SetRole(entry.FolderName, role);
             menu.Items.Add(item);
         }
     }

@@ -136,7 +136,42 @@
                 <!-- search -->
                 <Grid local:ToolbarPanel.Fill="True" MinWidth="110" MaxWidth="320" Margin="18,0,0,0" VerticalAlignment="Center">
                     <TextBox x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged, Delay=250}"
-                             ToolTip="Ara (Ctrl+F): başlık, dosya adı, klasör, sanatçı, tür, etiket"/>
+                             ToolTip="Ara (Ctrl+F): başlık, dosya adı, klasör, sanatçı, tür, etiket. Adı uyan klasörler kutunun altında çıkar."
+                             GotKeyboardFocus="SearchBox_FocusChanged" LostKeyboardFocus="SearchBox_FocusChanged" PreviewKeyDown="SearchBox_PreviewKeyDown"/>
+                    <Popup x:Name="FolderPopup" PlacementTarget="{Binding ElementName=SearchBox}" Placement="Bottom" AllowsTransparency="True" VerticalOffset="2">
+                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="4" Width="360" Padding="4">
+                            <StackPanel>
+                                <TextBlock Text="Yalnızca bu klasörü göster:" Foreground="{StaticResource Muted}" FontSize="11" Margin="8,4"/>
+                                <ItemsControl ItemsSource="{Binding FolderHits}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate DataType="{x:Type vm:BrowseEntry}">
+                                            <Button Click="FolderHit_Click" Focusable="False" Cursor="Hand">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border x:Name="Row" Background="Transparent" CornerRadius="3" Padding="8,4">
+                                                            <ContentPresenter/>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Row" Property="Background" Value="{StaticResource CardHover}"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Count, StringFormat=N0}" Foreground="{StaticResource Muted}" Margin="8,0,0,0"/>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Note}" FontSize="10" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
                     <TextBlock Text="🔍 Ara…" Foreground="{StaticResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -207,7 +242,7 @@
 
             <!-- ===== browse lists ===== -->
             <DockPanel Background="{StaticResource Panel}">
-                <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding Dimensions}" Margin="8,8,8,0">
+                <ItemsControl x:Name="DimTabs" DockPanel.Dock="Top" ItemsSource="{Binding Dimensions}" Margin="8,8,8,0">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
@@ -229,7 +264,7 @@
                             ToolTip="Bütün filtreleri kaldır"/>
                 </Grid>
                 <TextBlock DockPanel.Dock="Bottom" Margin="10,4,10,8" TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource Muted}"
-                           Text="Tıkla: seç · Ctrl+tıkla: birden fazla seç. Klasör listesinde sağ tık ile klasörün anlamını (sanatçı, tür, grup, albüm, etiket) belirleyin."/>
+                           Text="Tıkla: seç · Ctrl+tıkla: birden fazla seç. Aynı adlı klasörler bu listede arayınca tek tek çıkar. Klasör listesinde sağ tık ile klasörün anlamını (sanatçı, tür, grup, albüm, etiket) belirleyin."/>
                 <ListBox x:Name="BrowseList" ItemsSource="{Binding CurrentDimension.Visible}" Background="Transparent" BorderThickness="0"
                          ItemContainerStyle="{StaticResource PlainItem}" Margin="4,0"
                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
@@ -261,7 +296,7 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                    <TextBlock Text="{Binding Note}" FontSize="10" Foreground="{StaticResource Muted}">
+                                    <TextBlock Text="{Binding Note}" FontSize="10" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Note}">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Style.Triggers>

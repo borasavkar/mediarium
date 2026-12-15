@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using Mediarium.Models;
 
 namespace Mediarium.ViewModels;
@@ -13,6 +14,10 @@ public sealed class BrowseEntry : Observable
     public string Name { get; }
     /// <summary>What the list shows.</summary>
     public string DisplayName { get; }
+    /// <summary>One particular folder (its full path); a plain folder name covers every folder with that name.</summary>
+    public bool IsPath => BrowseDimension.IsPath(Name);
+    /// <summary>The folder's own name, also for a particular folder.</summary>
+    public string FolderName => IsPath ? Path.GetFileName(Name) : Name;
     /// <summary>The "(… olmayan)" entry: items with no value in this list.</summary>
     public bool IsNone => Name == BrowseDimension.NoneKey;
     public int Count { get; }
@@ -48,6 +53,9 @@ public sealed class BrowseDimension : Observable
     /// <summary>The list of stars ("★★★"): exactly that many, unlike the toolbar's "Puan ≥".</summary>
     public bool IsRating => Key == RatingKey;
 
+    /// <summary>Folder names cannot contain a backslash, so one means a full path: that folder only.</summary>
+    public static bool IsPath(string name) => name.Contains('\\');
+
     public HashSet<string> Selected { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     private string _filter = "";
@@ -68,6 +76,7 @@ public sealed class BrowseDimension : Observable
     public bool Matches(MediaItem m)
     {
         if (Selected.Count == 0) return true;
+        if (IsFolder && Selected.Any(IsPath) && m.FolderPaths.Any(Selected.Contains)) return true;
         var any = false;
         foreach (var v in ValuesOf(m))
         {
@@ -87,10 +96,24 @@ public sealed class BrowseDimension : Observable
     private void ApplyListFilter()
     {
         Visible.Clear();
-        var f = _filter.Trim();
-        foreach (var e in _all)
-            if (f.Length == 0 || e.IsSelected || e.DisplayName.Contains(f, StringComparison.CurrentCultureIgnoreCase))
-                Visible.Add(e);
+        var f = TextFold.Fold(_filter.Trim());
+        if (f.Length == 0)
+        {
+            // Folders that share a name are listed one by one only while searching; otherwise the list would be too long.
+            foreach (var e in _all) if (!e.IsPath || e.IsSelected) Visible.Add(e);
+            return;
+        }
+        // The best match first: "Rock" before "Rock Ballads", and that before "Hard Rock".
+        foreach (var e in _all.Where(e => e.IsSelected || MatchRank(e.DisplayName, f) < NoMatch).OrderBy(e => MatchRank(e.DisplayName, f)))
+            Visible.Add(e);
+    }
+
+    public const int NoMatch = 3;
+    /// <summary>0 = the same text, 1 = starts with it, 2 = contains it, <see cref="NoMatch"/> = does not.</summary>
+    public static int MatchRank(string name, string folded)
+    {
+        var n = TextFold.Fold(name);
+        return n == folded ? 0 : n.StartsWith(folded, StringComparison.Ordinal) ? 1 : n.Contains(folded, StringComparison.Ordinal) ? 2 : NoMatch;
     }
 
     public string Header => Selected.Count == 0 ? Title : $"{Title} ({Selected.Count})";
