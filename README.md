@@ -25,6 +25,7 @@ Büyük video, fotoğraf ve müzik arşivleri için hızlı ve hafif bir Windows
 - **iTunes tarzı gezinme ve puanlama:**
   - Listelerde Ctrl ile birden fazla değer seçilebilir; sayılar diğer filtrelere göre güncellenir.
   - Her listenin başındaki "(Sanatçısı olmayan)", "(Albümü olmayan)" gibi satırlar bilgisi eksik dosyaları bulmayı kolaylaştırır.
+  - "Puan" listesi tam yıldız sayısına göre süzer (örneğin yalnız 3 yıldızlılar ya da puansızlar; Ctrl ile birkaçı birden). Araç çubuğundaki "Puan ≥" ise en az o kadar yıldızı olanları gösterir.
   - Puan sütununda silik yıldızlar görünür; fareyle üzerine gelince vereceğiniz puan yanar, tıklayınca kaydedilir. 1–5 ve 0 tuşları da çalışır.
   - Liste görünümünde sütun başlığına tıklayarak sıralama.
 - **Küçük resimler:** Videolarda FFmpeg ile, fotoğraflarda Windows'un kendi resim çözücüsüyle arka planda üretilir; telefonla dik çekilmiş fotoğraflar doğru yönde gösterilir. Ekranda görünenler öne alınır.

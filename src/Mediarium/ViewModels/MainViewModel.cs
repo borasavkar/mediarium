@@ -50,6 +50,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             new(Fields.Album, "Albüm", "(Albümü olmayan)"),
             new(Fields.Tag, "Etiket", "(Etiketi olmayan)"),
             new(BrowseDimension.FolderKey, "Klasör", "(Ana klasörde olan)"),
+            new(BrowseDimension.RatingKey, "Puan", "(Puansız)"),
         };
         _currentDimension = Dimensions[0];
         foreach (var d in Dimensions) d.ForPhotos = _kindFilter == KindFilter.Photo;
@@ -657,40 +658,44 @@ public sealed partial class MainViewModel : Observable, IDisposable
         return true;
     }
 
+    private string[] SearchWords() => _search.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
     public void Refresh()
     {
-        var words = _search.ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var words = SearchWords();
         var list = _all.Where(m => PassesExcept(m, null, words));
         Items = _sort.Apply(list, _desc).ToList();
 
         // Counts in each list reflect the other active filters (like iTunes' column browser).
-        foreach (var d in Dimensions)
-        {
-            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            int none = 0;
-            foreach (var m in _all)
-            {
-                if (!PassesExcept(m, d, words)) continue;
-                var any = false;
-                foreach (var v in d.ValuesOf(m))
-                {
-                    any = true;
-                    counts[v] = counts.TryGetValue(v, out var c) ? c + 1 : 1;
-                }
-                if (!any) none++;
-            }
-            foreach (var s in d.Selected) if (s != BrowseDimension.NoneKey) counts.TryAdd(s, 0);
-            var cmp = NaturalComparer.Instance;
-            var entries = new List<BrowseEntry>();
-            // "(Sanatçısı olmayan)" first, so files with missing information are easy to find.
-            if (none > 0 || d.Selected.Contains(BrowseDimension.NoneKey))
-                entries.Add(new BrowseEntry(BrowseDimension.NoneKey, none, null, d.NoneTitle));
-            entries.AddRange(counts.OrderBy(kv => kv.Key, cmp)
-                .Select(kv => new BrowseEntry(kv.Key, kv.Value, d.IsFolder ? RoleNote(kv.Key) : null)));
-            d.SetEntries(entries);
-            d.RaiseHeader();
-        }
+        foreach (var d in Dimensions) RefreshList(d, words);
         Notify(nameof(CountText));
+    }
+
+    private void RefreshList(BrowseDimension d, string[] words)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int none = 0;
+        foreach (var m in _all)
+        {
+            if (!PassesExcept(m, d, words)) continue;
+            var any = false;
+            foreach (var v in d.ValuesOf(m))
+            {
+                any = true;
+                counts[v] = counts.TryGetValue(v, out var c) ? c + 1 : 1;
+            }
+            if (!any) none++;
+        }
+        foreach (var s in d.Selected) if (s != BrowseDimension.NoneKey) counts.TryAdd(s, 0);
+        var cmp = NaturalComparer.Instance;
+        var entries = new List<BrowseEntry>();
+        // "(Sanatçısı olmayan)" first, so files with missing information are easy to find.
+        if (none > 0 || d.Selected.Contains(BrowseDimension.NoneKey))
+            entries.Add(new BrowseEntry(BrowseDimension.NoneKey, none, null, d.NoneTitle));
+        entries.AddRange((d.IsRating ? counts.OrderByDescending(kv => kv.Key.Length) : counts.OrderBy(kv => kv.Key, cmp)) // most stars first
+            .Select(kv => new BrowseEntry(kv.Key, kv.Value, d.IsFolder ? RoleNote(kv.Key) : null)));
+        d.SetEntries(entries);
+        d.RaiseHeader();
     }
 
     private string RoleNote(string folder)
@@ -852,6 +857,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         _db.SaveUserEdits(items);
         var what = stars == 0 ? $"{items.Count:N0} öğenin puanı kaldırıldı" : $"{items.Count:N0} öğeye {stars} yıldız verildi";
         Status = what + ".";
+        // Only the star counts: the rated files stay in the list for now, even if a star filter no longer fits them.
+        RefreshList(Dimensions.First(d => d.IsRating), SearchWords());
         _ = WriteToFilesAsync(items, what);
     }
 

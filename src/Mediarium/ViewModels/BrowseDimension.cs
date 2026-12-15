@@ -26,6 +26,7 @@ public sealed class BrowseEntry : Observable
 public sealed class BrowseDimension : Observable
 {
     public const string FolderKey = "folder";
+    public const string RatingKey = "rating";
 
     /// <summary>Selection key of the entry that matches items with no value at all.</summary>
     public const string NoneKey = "\u0001none";
@@ -44,6 +45,8 @@ public sealed class BrowseDimension : Observable
     /// <summary>"(Sanatçısı olmayan)" and so on.</summary>
     public string NoneTitle => ForPhotos && _photoNoneTitle != null ? _photoNoneTitle : _noneTitle;
     public bool IsFolder => Key == FolderKey;
+    /// <summary>The list of stars ("★★★"): exactly that many, unlike the toolbar's "Puan ≥".</summary>
+    public bool IsRating => Key == RatingKey;
 
     public HashSet<string> Selected { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -58,7 +61,9 @@ public sealed class BrowseDimension : Observable
     public ObservableCollection<BrowseEntry> Visible { get; } = new();
 
     public IEnumerable<string> ValuesOf(MediaItem m) =>
-        IsFolder ? m.Segments.Select(s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase) : m.Get(Key);
+        IsFolder ? m.Segments.Select(s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase)
+        : IsRating ? (m.Rating > 0 ? new[] { new string('★', m.Rating) } : Array.Empty<string>())
+        : m.Get(Key);
 
     public bool Matches(MediaItem m)
     {
