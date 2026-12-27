@@ -39,7 +39,7 @@ public static class MkvTagWriter
             // 1. Current tags (the file may have none: then mkvextract writes nothing).
             Run(extract, path, "tags", tmp);
             XDocument doc;
-            try { doc = File.Exists(tmp) && new FileInfo(tmp).Length > 0 ? XDocument.Load(tmp) : NewDoc(); }
+            try { doc = File.Exists(tmp) && new FileInfo(tmp).Length > 0 ? Load(tmp) : NewDoc(); }
             catch { doc = NewDoc(); }
 
             // 2. The global tag = a <Tag> whose <Targets> point at nothing specific (or at the whole movie, 50).
@@ -52,7 +52,7 @@ public static class MkvTagWriter
             }
             global.Elements("Simple").Where(s => Managed.Contains((string?)s.Element("Name"), StringComparer.OrdinalIgnoreCase)).Remove();
 
-            void Add(string name, string value) => global.Add(new XElement("Simple", new XElement("Name", name), new XElement("String", value)));
+            void Add(string name, string value) => global.Add(new XElement("Simple", new XElement("Name", name), new XElement("String", Clean(value))));
             // One tag with "a; b" rather than repeated tags: FFmpeg-based readers only keep the last of repeated names.
             if (t.Artists.Length > 0) Add("ARTIST", string.Join("; ", t.Artists));
             if (t.Genres.Length > 0) Add("GENRE", string.Join("; ", t.Genres));
@@ -75,7 +75,7 @@ public static class MkvTagWriter
             // 4. Check: read the tags back and make sure what we wrote is really there.
             File.Delete(tmp);
             Run(extract, path, "tags", tmp);
-            var back = File.Exists(tmp) ? XDocument.Load(tmp).Root?.Elements("Tag").FirstOrDefault(IsGlobal) : null;
+            var back = File.Exists(tmp) ? Load(tmp).Root?.Elements("Tag").FirstOrDefault(IsGlobal) : null;
             var expected = global.Elements("Simple")
                 .Select(s => ((string?)s.Element("Name") ?? "", (string?)s.Element("String") ?? "")).ToList();
             var actual = back?.Elements("Simple")
@@ -88,6 +88,14 @@ public static class MkvTagWriter
             try { File.Delete(tmp); } catch { }
         }
     }
+
+    /// <summary>Some files hold control characters in their tags, which XML doesn't allow; mkvextract passes them on as they are.</summary>
+    private static XDocument Load(string file) => XDocument.Parse(BadReference.Replace(Clean(File.ReadAllText(file)), ""));
+
+    private static readonly System.Text.RegularExpressions.Regex BadReference =
+        new(@"&#(x0*([0-8bcef]|1[0-9a-f])|0*([0-8]|1[124-9]|2[0-9]|3[01]));", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private static string Clean(string s) => s.All(c => c >= ' ' || c is '\t' or '\n' or '\r') ? s : new string(s.Where(c => c >= ' ' || c is '\t' or '\n' or '\r').ToArray());
 
     private static XDocument NewDoc() => new(new XElement("Tags"));
 

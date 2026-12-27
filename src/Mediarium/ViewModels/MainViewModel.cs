@@ -49,11 +49,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
             new(Fields.Group, "Grup", "(Grubu olmayan)"),
             new(Fields.Album, "Albüm", "(Albümü olmayan)"),
             new(Fields.Tag, "Etiket", "(Etiketi olmayan)"),
+            new(Fields.Place, "Yer", "(Yeri olmayan)"),
             new(BrowseDimension.FolderKey, "Klasör", "(Ana klasörde olan)"),
             new(BrowseDimension.RatingKey, "Puan", "(Puansız)"),
         };
         _currentDimension = Dimensions[0];
-        foreach (var d in Dimensions) d.ForPhotos = _kindFilter == KindFilter.Photo;
+        foreach (var d in Dimensions) d.Scope = KindShown;
 
         static IOrderedEnumerable<MediaItem> By<T>(IEnumerable<MediaItem> s, bool desc, Func<MediaItem, T> k) =>
             desc ? s.OrderByDescending(k) : s.OrderBy(k);
@@ -78,6 +79,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             new("Etiket", (s, d) => (d ? s.OrderByDescending(m => m.Tags, cmp) : s.OrderBy(m => m.Tags, cmp)).ThenBy(m => m.Title, cmp)),
             new("Çözünürlük", (s, d) => By(s, !d, m => m.Height).ThenBy(m => m.Title, cmp)),
             new("Çekim tarihi", (s, d) => By(s, !d, m => m.Taken ?? DateTime.MinValue).ThenBy(m => m.Title, cmp)),
+            new("Yer", (s, d) => (d ? s.OrderByDescending(m => m.Places, cmp) : s.OrderBy(m => m.Places, cmp)).ThenBy(m => m.Taken ?? DateTime.MinValue).ThenBy(m => m.Title, cmp)),
             new("Makine", (s, d) => (d ? s.OrderByDescending(m => m.Camera ?? "", cmp) : s.OrderBy(m => m.Camera ?? "", cmp)).ThenBy(m => m.Title, cmp)),
             new("Dosya türü", (s, d) => (d ? s.OrderByDescending(m => m.Extension) : s.OrderBy(m => m.Extension)).ThenBy(m => m.Title, cmp)),
         };
@@ -170,7 +172,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (Kind != KindFilter.All)
             Kind = kind switch { MediaKind.Photo => KindFilter.Photo, MediaKind.Audio => KindFilter.Audio, _ => KindFilter.Video };
         Status = $"\"{folder}\" {noun} klasörü olarak eklendi; taranıyor…";
-        _ = ScanAsync();
+        _ = ScanAsync(auto: IsBusy); // a scan that is still running would not see it: it is scanned right after
     }
 
     public void RemoveLibraryRoot(string folder, MediaKind kind)
@@ -178,6 +180,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (!RootsFor(kind).Remove(folder)) return;
         SaveRoots();
         Refresh(); // its files are hidden, not deleted: adding the folder again brings everything back
+        StartFaceScan(); // faces from that folder no longer count
         var noun = KindNoun(kind);
         Status = $"\"{folder}\" {noun} klasörlerinden çıkarıldı. Dosyalara dokunulmadı; yeniden eklerseniz bilgiler geri gelir.";
     }
@@ -227,7 +230,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         {
             if (!Set(ref _kindFilter, value)) return;
             _db.SetSetting("kind_filter", value.ToString());
-            foreach (var d in Dimensions) d.ForPhotos = value == KindFilter.Photo;
+            foreach (var d in Dimensions) d.Scope = KindShown;
+            if (!CurrentDimension.IsShown) CurrentDimension = Dimensions[0];
             Notify(nameof(ShowVideos)); Notify(nameof(ShowPhotos)); Notify(nameof(ShowAudio)); Notify(nameof(ShowAll));
             Refresh();
         }
@@ -237,13 +241,15 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public bool ShowAudio { get => _kindFilter == KindFilter.Audio; set { if (value) Kind = KindFilter.Audio; } }
     public bool ShowAll { get => _kindFilter == KindFilter.All; set { if (value) Kind = KindFilter.All; } }
 
-    private bool KindMatches(MediaItem m) => _kindFilter switch
+    /// <summary>The one kind the lists show, or null for all.</summary>
+    private MediaKind? KindShown => _kindFilter switch
     {
-        KindFilter.Video => m.Kind == MediaKind.Video,
-        KindFilter.Photo => m.Kind == MediaKind.Photo,
-        KindFilter.Audio => m.Kind == MediaKind.Audio,
-        _ => true,
+        KindFilter.Video => MediaKind.Video,
+        KindFilter.Photo => MediaKind.Photo,
+        KindFilter.Audio => MediaKind.Audio,
+        _ => null,
     };
+    private bool KindMatches(MediaItem m) => KindShown is not { } k || m.Kind == k;
 
     private string _photoViewerPath;
     /// <summary>Empty = Windows' default program for pictures.</summary>
@@ -292,7 +298,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         {
             var total = _all.Count(m => !m.Missing && Visible(m) && InLibrary(m) && KindMatches(m));
             var noun = _kindFilter switch { KindFilter.Video => "video", KindFilter.Photo => "fotoğraf", KindFilter.Audio => "şarkı", _ => "öğe" };
-            return $"{Items.Count:N0} / {total:N0} {noun}";
+            return $"{Items.Count:N0} / {total:N0} {noun} · {MediaItem.SizeOf(Items.Sum(m => m.Size))}";
         }
     }
 
@@ -315,7 +321,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         var sw = Stopwatch.StartNew();
         _all = await Task.Run(() =>
         {
-            foreach (var v in _db.LoadIgnoredValues()) MediaItem.IgnoredValues.Add(v);
+            foreach (var (kind, hidden) in MediaItem.IgnoredValues) hidden.UnionWith(_db.LoadIgnoredValues(kind));
             var list = _db.LoadAll();
             var archived = _db.ArchivedIds();
             foreach (var m in list)
@@ -336,6 +342,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (_all.Count > 0 && AllRootPaths.Any(Directory.Exists)) await ScanAsync(auto: true); // catch changes made while closed (also finds cover pictures)
         StartTagReading();
         StartFaceScan();
+        // The app was closed while files were still being written: finish that.
+        if (WriteToFiles && _db.Unwritten() is { Count: > 0 } left)
+            _ = WriteToFilesAsync(_all.Where(m => left.Contains(m.Id) && !m.Missing && InLibrary(m)).ToList(), "Yarım kalan yazma tamamlandı", keepDate: true);
+        _ = CompleteFilesAsync();
     }
 
     /// <summary>Serialises folder scans with the app's own file operations (rename, delete, writing tags).</summary>
@@ -380,11 +390,14 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 ((IProgress<string>)progress).Report("Veritabanına yazılıyor…");
                 _db.SaveScanned(total!.Dirty);
                 _db.SaveShortcuts(total.Links);
+                _db.ForgetFoundFaces(total.EditedPhotos.Where(m => m.Id > 0).Select(m => m.Id));
                 return total;
             }, ct);
             // Safety net: if two items ended up on the same database row, keep the one the app already had.
             _all = snapshot.GroupBy(m => m.Id).SelectMany(g => g.Key > 0 ? g.Take(1) : g).ToList();
             ApplyShortcutFolders();
+            if (_found is { } found)
+                lock (found) foreach (var m in result.EditedPhotos) found.Remove(m.Id);
             if (!auto || !result.NothingChanged)
             {
                 BackgroundRefresh = auto;
@@ -505,6 +518,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 foreach (var m in todo)
                 {
                     if (_closing) return;
+                    if (!File.Exists(m.Path)) continue; // its disk is not connected: try again next time
                     var before = Snapshot(m);
                     if (!FileTagReader.Read(m, ffprobe)) m.TagsRead = true; // unreadable: don't retry until the file changes
                     if (Snapshot(m) != before) changed++;
@@ -520,7 +534,12 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 }
                 Flush(batch, changed > 0, done, todo.Count);
             } while (_tagRestart && !_closing);
-            ui.BeginInvoke(() => TagStatus = "");
+            ui.BeginInvoke(() =>
+            {
+                TagStatus = "";
+                // Names that came with the files are examples too: the face scan may have had nobody to look for until now.
+                if (_found is null or { Count: 0 }) StartFaceScan();
+            });
 
             void Flush(List<MediaItem> items, bool anyChanged, int done, int total)
             {
@@ -555,48 +574,55 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private bool _closing;
 
     // ---------- values hidden from file tags ----------
-    public void IgnoreFileValue(string value)
+    public void IgnoreFileValue(string value, MediaKind kind)
     {
-        MediaItem.IgnoredValues.Add(value);
-        _db.SetIgnoredValues(MediaItem.IgnoredValues);
-        foreach (var m in _all) m.RefreshComputed();
+        MediaItem.IgnoredValues[kind] = new(MediaItem.IgnoredValues[kind], StringComparer.OrdinalIgnoreCase) { value };
+        _db.SetIgnoredValues(kind, MediaItem.IgnoredValues[kind]);
+        foreach (var m in _all.Where(m => m.Kind == kind)) m.RefreshComputed();
         Refresh();
-        Status = $"\"{value}\" artık dosyalardan gelen bilgilerde gösterilmeyecek. Ayarlar'dan geri alabilirsiniz.";
+        Status = $"\"{value}\" artık {KindNoun(kind)} dosyalarından gelen bilgilerde gösterilmeyecek. Ayarlar'dan geri alabilirsiniz.";
     }
 
     /// <summary>One value per line, for the Settings window.</summary>
-    public string IgnoredValuesText
+    public static string IgnoredValuesText(MediaKind kind) =>
+        string.Join(Environment.NewLine, MediaItem.IgnoredValues[kind].OrderBy(v => v, NaturalComparer.Instance));
+
+    public void SetIgnoredValues(MediaKind kind, string text)
     {
-        get => string.Join(Environment.NewLine, MediaItem.IgnoredValues.OrderBy(v => v, NaturalComparer.Instance));
-        set
-        {
-            var set = value.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            MediaItem.IgnoredValues.Clear();
-            foreach (var v in set) MediaItem.IgnoredValues.Add(v);
-            _db.SetIgnoredValues(MediaItem.IgnoredValues);
-            foreach (var m in _all) m.RefreshComputed();
-            Refresh();
-            Notify();
-        }
+        var hidden = new HashSet<string>(text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+        MediaItem.IgnoredValues[kind] = hidden;
+        _db.SetIgnoredValues(kind, hidden);
+        foreach (var m in _all.Where(m => m.Kind == kind)) m.RefreshComputed();
+        Refresh();
     }
 
     /// <summary>True if this value of the field comes only from the files (so ignoring it makes sense).</summary>
     /// <summary>
     /// Values already used for a field (for the list under the edit boxes), from files of the same kind as the
-    /// selection: song artists are not offered for videos.
+    /// selection: song artists are not offered for videos, nor the videos' artists for people in photos.
     /// </summary>
     public IReadOnlyList<string> KnownValues(string field)
     {
         var kinds = Edit.Items.Select(m => m.Kind).ToHashSet();
-        return _all.Where(m => !m.Missing && (!m.Archived || _archiveOpen) && (kinds.Count == 0 || kinds.Contains(m.Kind)))
+        if (field == PhotoPeople) { field = Fields.Artist; kinds = new() { MediaKind.Photo }; } // whatever is selected behind the window
+        return _all.Where(m => !m.Missing && (!m.Archived || _archiveOpen) && InLibrary(m) && (kinds.Count == 0 ? KindMatches(m) : kinds.Contains(m.Kind)))
             .SelectMany(m => m.Get(field))
             .Distinct(StringComparer.CurrentCultureIgnoreCase)
             .OrderBy(v => v, NaturalComparer.Instance)
             .ToList();
     }
 
-    public bool ComesFromFiles(string field, string value) =>
-        _all.Any(m => m.FileValues.TryGetValue(field, out var l) && l.Contains(value, StringComparer.OrdinalIgnoreCase));
+    /// <summary>Offered only while typing, after the values already used: the districts and provinces of Turkey for a photo's place.</summary>
+    public IReadOnlyList<string> MoreValues(string field) => field == Fields.Place ? Places.Turkish : Array.Empty<string>();
+
+    /// <summary>For <see cref="Suggest"/>: the names of people in photos.</summary>
+    public const string PhotoPeople = "photo-people";
+
+    /// <summary>The kind of files an entry on the left is about.</summary>
+    public MediaKind? KindOf(BrowseEntry entry) => BrowseDimension.KindOf(entry.Name) ?? KindShown;
+
+    public bool ComesFromFiles(string field, string value, MediaKind kind) =>
+        _all.Any(m => m.Kind == kind && m.FileValues.TryGetValue(field, out var l) && l.Contains(value, StringComparer.OrdinalIgnoreCase));
 
     public string MkvStatus => MkvTagWriter.UsesInstalled
         ? $"MKVToolNix: bilgisayarınızda kurulu olan kullanılıyor ({MkvTagWriter.InstalledDir})."
@@ -737,7 +763,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         int none = 0;
         foreach (var m in _all)
         {
-            if (!PassesExcept(m, d, words)) continue;
+            if (!d.IsAbout(m) || !PassesExcept(m, d, words)) continue;
             var any = false;
             foreach (var v in d.ValuesOf(m))
             {
@@ -753,8 +779,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (none > 0 || d.Selected.Contains(BrowseDimension.NoneKey))
             entries.Add(new BrowseEntry(BrowseDimension.NoneKey, none, null, d.NoneTitle));
         if (d.IsFolder) { AddFolders(entries, counts, d, words); d.SetEntries(entries); d.RaiseHeader(); return; }
-        entries.AddRange((d.IsRating ? counts.OrderByDescending(kv => kv.Key.Length) : counts.OrderBy(kv => kv.Key, cmp)) // most stars first
-            .Select(kv => new BrowseEntry(kv.Key, kv.Value, null)));
+        entries.AddRange((d.IsRating ? counts.OrderByDescending(kv => kv.Key.Length) : counts.OrderBy(kv => BrowseDimension.Plain(kv.Key), cmp).ThenBy(kv => kv.Key)) // most stars first
+            .Select(kv => new BrowseEntry(kv.Key, kv.Value, BrowseDimension.KindOf(kv.Key) is { } k ? KindNoun(k) : null)));
         d.SetEntries(entries);
         d.RaiseHeader();
     }
@@ -781,12 +807,14 @@ public sealed partial class MainViewModel : Observable, IDisposable
     private string RoleNote(string folder)
     {
         if (FolderRoles.IsRatingFolder(folder)) return "puan";
-        if (_roles.TryGetValue(folder, out var r) && r != FolderRole.Auto) return RoleName(r);
-        return "otomatik";
+        return RoleName(RoleOf(folder));
     }
 
-    /// <summary>The meaning the user picked for a folder name, or Auto.</summary>
-    public FolderRole RoleOf(string folder) => _roles.TryGetValue(folder, out var r) ? r : FolderRole.Auto;
+    /// <summary>The meaning the user picked for a folder name, or Auto. Each kind has its own:
+    /// "Tatil" can be an album of photos and an artist's folder of videos.</summary>
+    public FolderRole RoleOf(string folder) =>
+        (KindShown is { } k ? new[] { k } : Enum.GetValues<MediaKind>())
+        .Select(x => _roles.GetValueOrDefault(FolderRoles.Key(x, folder))).FirstOrDefault(r => r != FolderRole.Auto);
 
     public static string RoleName(FolderRole r) => r switch
     {
@@ -817,11 +845,16 @@ public sealed partial class MainViewModel : Observable, IDisposable
     // ---------- folder roles ----------
     public void SetRole(string folder, FolderRole role)
     {
-        _db.SetFolderRole(folder, role);
-        if (role == FolderRole.Auto) _roles.Remove(folder); else _roles[folder] = role;
-        foreach (var m in _all)
-            if (m.Segments.Any(s => s.Name.Equals(folder, StringComparison.OrdinalIgnoreCase)))
-                FolderRoles.Apply(m, _roles);
+        // Only for the kind being looked at (in "Hepsi": the kinds that have such a folder).
+        var here = _all.Where(m => KindMatches(m) && m.Segments.Any(s => s.Name.Equals(folder, StringComparison.OrdinalIgnoreCase))).ToList();
+        var roles = new Dictionary<string, FolderRole>(_roles, _roles.Comparer); // a scan may be reading the old one
+        foreach (var kind in here.Select(m => m.Kind).Distinct())
+        {
+            _db.SetFolderRole(folder, kind, role);
+            if (role == FolderRole.Auto) roles.Remove(FolderRoles.Key(kind, folder)); else roles[FolderRoles.Key(kind, folder)] = role;
+        }
+        _roles = roles;
+        foreach (var m in here) FolderRoles.Apply(m, _roles);
         Refresh();
         Status = $"\"{folder}\" klasörü artık: {RoleName(role)}";
     }
@@ -853,15 +886,9 @@ public sealed partial class MainViewModel : Observable, IDisposable
             _ = System.Windows.Application.Current.Dispatcher.BeginInvoke(() => OfferMove(changed), System.Windows.Threading.DispatcherPriority.Background);
     }
 
-    /// <summary>Named faces of the other photos, for the faces window's suggestions.</summary>
-    public List<(string Name, float[] Print)> KnownFaces(MediaItem except) =>
-        _db.FacePrints().Where(p => p.MediaId != except.Id && (_archiveOpen || !ArchivedId(p.MediaId))).Select(p => (p.Name, p.Print)).ToList();
-
-    private bool ArchivedId(long id) => _all.FirstOrDefault(m => m.Id == id)?.Archived == true;
-
     /// <summary>Saves what the faces window chose for the selected photo: its people and their face boxes,
     /// and keeps the named faces' prints (made now if the window had none) for suggestions on other photos.</summary>
-    public void SaveFaces(List<string> people, List<FaceBox> faces, Dictionary<string, float[]> prints)
+    public void SaveFaces(List<string> people, List<FaceBox> faces, Dictionary<string, float[]> prints, HashSet<string> checkedBoxes)
     {
         if (!Edit.IsSingle || Edit.First is not { } m) return;
         Edit.Artist = string.Join("; ", people);
@@ -880,6 +907,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 }
                 _db.SaveFacePrints(m.Id, saved.Where(f => prints.ContainsKey(f.Serialize()))
                     .Select(f => (f.Name.Trim(), f.Serialize(), prints[f.Serialize()])));
+                _db.AddSureFaces(saved.Where(f => checkedBoxes.Contains(f.Serialize()) && prints.ContainsKey(f.Serialize()))
+                    .Select(f => (m.Id, f.Name.Trim(), f.Serialize(), prints[f.Serialize()])));
                 // The user has looked at this photo's faces: the names the app had added here count as checked.
                 _db.RemoveFaceAuto(m.Id, null);
                 // New examples: look for these people in the other photos.
@@ -892,8 +921,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
     /// <summary>A face print stays only while its photo still has that named face.</summary>
     private void KeepFacePrints(IEnumerable<MediaItem> items)
     {
-        foreach (var m in items.Where(m => m.IsPhoto))
-            _db.KeepFacePrints(m.Id, m.Faces.Select(f => f.Serialize()).ToList());
+        _db.KeepFacePrints(items.Where(m => m.IsPhoto).Select(m => (m.Id, (IReadOnlyCollection<string>)m.Faces.Select(f => f.Serialize()).ToList())));
     }
 
     /// <summary>Set by the main window: shows the files that would move and returns true when the user agrees.</summary>
@@ -951,19 +979,69 @@ public sealed partial class MainViewModel : Observable, IDisposable
         set { if (Set(ref _writeFiles, value)) _db.SetSetting("write_files", value ? "1" : "0"); }
     }
 
-    private async Task WriteToFilesAsync(List<MediaItem> items, string what)
+    /// <summary>Files that were open in another program when they should have been written. They also stay in the database's
+    /// list of unwritten files, so nothing is lost if the app is closed first.</summary>
+    private readonly HashSet<MediaItem> _waiting = new();
+    private System.Windows.Threading.DispatcherTimer? _waitTimer;
+    private bool _lookingAtWaiting;
+
+    public string WaitingText => _waiting.Count == 0 ? "" : $"✎ {_waiting.Count:N0} dosya yazılmayı bekliyor";
+    public string WaitingNames => "Başka bir programda (örneğin oynatıcıda) açık; kapanınca bilgileri kendiliğinden yazılır:\n"
+        + string.Join("\n", _waiting.Where(Visible).Take(15).Select(m => m.FileName));
+
+    private void SetWaiting(IEnumerable<MediaItem> tried, List<MediaItem> busy)
+    {
+        _waiting.ExceptWith(tried);
+        _waiting.UnionWith(busy);
+        Notify(nameof(WaitingText)); Notify(nameof(WaitingNames));
+        if (_waiting.Count == 0) { _waitTimer?.Stop(); return; }
+        if (_waitTimer == null)
+        {
+            _waitTimer = new() { Interval = TimeSpan.FromSeconds(10) };
+            _waitTimer.Tick += (_, _) => _ = WriteWaitingAsync();
+        }
+        if (!_closing) _waitTimer.Start();
+    }
+
+    /// <summary>Writes the files that have been closed meanwhile.</summary>
+    private async Task WriteWaitingAsync()
+    {
+        if (_lookingAtWaiting || _closing || !WriteToFiles) return;
+        _lookingAtWaiting = true;
+        try
+        {
+            var files = _waiting.ToList();
+            var gone = files.Where(m => m.Missing || !_all.Contains(m)).ToList(); // deleted meanwhile
+            var free = await Task.Run(() => files.Except(gone).Where(m => !FileOps.InUse(m.Path)).ToList());
+            if (_closing) return;
+            if (gone.Count > 0) SetWaiting(gone, new());
+            if (free.Count > 0) await WriteToFilesAsync(free, "Bekleyen bilgiler", again: true);
+        }
+        finally { _lookingAtWaiting = false; }
+    }
+
+    /// <param name="again">Files that were waiting.</param>
+    /// <param name="missingOnly">After organizing: files that already hold the values are left alone.</param>
+    /// <param name="keepDate">The files keep their modification date.</param>
+    private async Task WriteToFilesAsync(List<MediaItem> items, string what, bool again = false, bool missingOnly = false, bool keepDate = false)
     {
         if (!WriteToFiles || items.Count == 0) return;
         try
         {
-            FileOps.WriteResult r;
-            await _fileLock.WaitAsync();
-            try
+            _db.AddUnwritten(items.Select(m => m.Id));
+            FileOps.WriteResult r = new(0, 0, new(), new());
+            // In parts, so that a long list doesn't keep renaming, deleting and scanning waiting.
+            for (int i = 0; i < items.Count && !_closing; i += WritePart)
             {
-                r = await FileOps.WriteTagsAsync(items, new Progress<string>(s => Status = s));
-                _db.SaveScanned(items.Where(m => FileOps.CanWriteTags(m.Path))); // new size/date, so a rescan doesn't see them as changed
+                var part = items.Skip(i).Take(WritePart).ToList();
+                if (items.Count > WritePart) Status = $"Dosyalara yazılıyor… {i:N0} / {items.Count:N0}";
+                var p = await WritePartAsync(part, missingOnly, keepDate, items.Count > WritePart ? null : new Progress<string>(s => Status = s));
+                r = new(r.Written + p.Written, r.NotSupported + p.NotSupported, r.Errors.Concat(p.Errors).ToList(), r.Busy.Concat(p.Busy).ToList());
             }
-            finally { _fileLock.Release(); }
+            if (_closing) return;
+            SetWaiting(items, r.Busy);
+            if (again && r.Written == 0 && r.Errors.Count == 0) return; // opened again just now: keep waiting quietly
+            if (missingOnly && r.Written + r.Errors.Count + r.Busy.Count == 0) return; // everything was there already
             StartTagReading(); // read back what is now inside the files
             var parts = new List<string> { what };
             if (r.Written > 0) parts.Add($"{r.Written:N0} dosyaya yazıldı");
@@ -971,6 +1049,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
                 parts.Add(MkvTagWriter.Available
                     ? $"{r.NotSupported:N0} dosyanın türü bilgi yazmayı desteklemiyor; yalnızca uygulamada tutuldu"
                     : $"{r.NotSupported:N0} MKV dosyası yalnızca uygulamada tutuldu (MKV'ye yazmak için MKVToolNix gerekir)");
+            if (r.Busy.Count > 0) parts.Add($"{r.Busy.Count:N0} dosya başka bir programda açık; kapanınca kendiliğinden yazılacak");
             if (r.Errors.Count > 0)
             {
                 parts.Add($"{r.Errors.Count:N0} dosyaya yazılamadı: {r.Errors[0]}");
@@ -983,6 +1062,77 @@ public sealed partial class MainViewModel : Observable, IDisposable
             App.Log(ex);
             Status = "Dosyaya yazma hatası: " + ex.Message;
         }
+    }
+
+    private const int WritePart = 25;
+
+    private async Task<FileOps.WriteResult> WritePartAsync(List<MediaItem> part, bool missingOnly, bool keepDate, IProgress<string>? progress = null)
+    {
+        await _fileLock.WaitAsync();
+        try
+        {
+            var r = await FileOps.WriteTagsAsync(part, progress, m => { if (!_closing) _db.RemoveUnwritten(m.Id); }, missingOnly, keepDate, _thumbs.FfprobePath);
+            if (!_closing) _db.SaveScanned(part.Where(m => FileOps.CanWriteTags(m.Path))); // new size/date, so a rescan doesn't see them as changed
+            return r;
+        }
+        finally { _fileLock.Release(); }
+    }
+
+    // ---------- values that never reached the files ----------
+    private bool _completing, _stopCompleting;
+    private string _completeText = "";
+    public string CompleteText { get => _completeText; private set => Set(ref _completeText, value); }
+    public string CompleteButton => _completing ? "Durdur" : "Eksik bilgileri dosyalara yaz";
+
+    public void ToggleComplete()
+    {
+        if (_completing) { _stopCompleting = true; return; }
+        _db.SetSetting("complete_files", "1");
+        _ = CompleteFilesAsync();
+    }
+
+    /// <summary>
+    /// Compares every edited file with the app and writes what is missing (edited while the file was open or writing was turned off,
+    /// organized by an older version…). Goes on after a restart: the setting holds the last file looked at.
+    /// </summary>
+    private async Task CompleteFilesAsync()
+    {
+        if (_completing || !WriteToFiles || _db.GetSetting("complete_files") is not { Length: > 0 } from) return;
+        _completing = true; _stopCompleting = false;
+        Notify(nameof(CompleteButton));
+        try
+        {
+            // Without the files' own values, writing would drop them.
+            while (_tagThread is { IsAlive: true } && !_closing && !_stopCompleting) { CompleteText = "Dosya bilgilerinin okunması bekleniyor…"; await Task.Delay(1000); }
+            var all = _all.Where(m => (m.UserFields.Count > 0 || m.RatingFrom == RatingSource.User || m.RawTitle != null)
+                    && m.TagsRead && !m.Missing && InLibrary(m) && FileOps.CanWriteTags(m.Path))
+                .OrderBy(m => m.Path, StringComparer.OrdinalIgnoreCase).ToList();
+            var todo = from == "1" ? all : all.Where(m => StringComparer.OrdinalIgnoreCase.Compare(m.Path, from) > 0).ToList();
+            int written = 0, failed = 0, away = 0;
+            for (int i = 0; i < todo.Count; i += WritePart)
+            {
+                if (_closing) return;
+                if (_stopCompleting || !WriteToFiles) break;
+                CompleteText = $"Eksik bilgiler dosyalara yazılıyor: {all.Count - todo.Count + i:N0} / {all.Count:N0} dosyaya bakıldı";
+                var part = todo.Skip(i).Take(WritePart).ToList();
+                var last = part[^1].Path;
+                away += part.RemoveAll(m => m.Missing || !_all.Contains(m) || !File.Exists(m.Path));
+                _db.AddUnwritten(part.Select(m => m.Id));
+                var r = await WritePartAsync(part, missingOnly: true, keepDate: true);
+                if (_closing) return;
+                if (r.Busy.Count > 0) SetWaiting(part, r.Busy);
+                foreach (var e in r.Errors) App.Log(new IOException(e));
+                written += r.Written; failed += r.Errors.Count;
+                _db.SetSetting("complete_files", last);
+            }
+            _db.SetSetting("complete_files", "");
+            if (written > 0) StartTagReading();
+            CompleteText = (_stopCompleting ? "Durduruldu: " : "Bitti: ") + $"{written:N0} dosyadaki eksik bilgi yazıldı"
+                + (failed > 0 ? $", {failed:N0} dosyaya yazılamadı (ayrıntısı error.log dosyasında)" : "")
+                + (away > 0 ? $", {away:N0} dosya bulunamadı" : "") + ".";
+        }
+        catch (Exception ex) { App.Log(ex); CompleteText = "Eksik bilgiler yazılırken hata: " + ex.Message; }
+        finally { _completing = false; Notify(nameof(CompleteButton)); }
     }
 
     // ---------- delete ----------
@@ -1035,10 +1185,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
         get => _videoTemplate ??= _db.GetSetting("organize_video") is { } t && t != Organizer.OldVideoTemplate ? t : Organizer.DefaultVideoTemplate;
         set { _videoTemplate = string.IsNullOrWhiteSpace(value) ? Organizer.DefaultVideoTemplate : value.Trim(); _db.SetSetting("organize_video", _videoTemplate); Notify(); }
     }
-    /// <summary>Where photos go inside their photo folder, e.g. "{Yıl}\{Albüm}\{Dosya}".</summary>
+    /// <summary>Where photos go inside their photo folder, e.g. "{Yıl}\{Albüm|Kişiler}\{Dosya}".</summary>
     public string PhotoTemplate
     {
-        get => _photoTemplate ??= _db.GetSetting("organize_photo") ?? Organizer.DefaultPhotoTemplate;
+        get => _photoTemplate ??= _db.GetSetting("organize_photo") is { } t && t != Organizer.OldPhotoTemplate ? t : Organizer.DefaultPhotoTemplate;
         set { _photoTemplate = string.IsNullOrWhiteSpace(value) ? Organizer.DefaultPhotoTemplate : value.Trim(); _db.SetSetting("organize_photo", _photoTemplate); Notify(); }
     }
 
@@ -1062,30 +1212,42 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public async Task<string> OrganizeAsync(List<MovePlan> plans)
     {
         if (plans.Count == 0) return "Taşınacak dosya yok.";
-        var items = plans.Select(p => p.Item).ToList();
-        foreach (var m in items)
+        var items = plans.Where(p => !p.Loose).Select(p => p.Item).ToList();
+        var before = new List<MoveRecord>(); // what the arranged photos had as their own album and year, for undo
+        foreach (var p in plans)
         {
+            if (p.Loose) continue; // not in the library: nothing to note about it
+            var m = p.Item;
+            if (p.Change is { } change)
+            {
+                FixArranged(m, change, before);
+                continue;
+            }
             var values = Fields.All.ToDictionary(f => f, f => m.Get(f).ToList());
             foreach (var f in Fields.All)
                 if (m.UserFields.Add(f)) m.UserValues[f] = values[f];
+            // A year known only from the folder would be lost with it.
+            if (m.FolderYear > 0 && m.FolderYear != m.PhotoYear && m.UserFields.Add(Fields.Year))
+                m.UserValues[Fields.Year] = new() { m.FolderYear.ToString() };
             if (m.RatingFrom != RatingSource.User && m.Rating > 0) m.RatingFrom = RatingSource.User;
         }
-        _db.SaveUserEdits(items);
 
         await _fileLock.WaitAsync();
         List<MoveRecord> done; List<string> errors;
         try
         {
             var progress = new Progress<string>(s => Status = s);
-            (done, errors) = await FileOps.RunAsync(() => Organizer.Execute(plans, p => _db.ShortcutsTo(p), progress));
-            foreach (var r in done.Where(r => r.Kind == "file"))
+            (done, errors) = await FileOps.RunAsync(() =>
             {
-                var m = items.First(i => i.Id == r.MediaId);
-                ApplyNewPath(m, r.NewPath);
-                _db.RetargetShortcuts(r.OldPath, r.NewPath);
-            }
+                _db.SaveUserEdits(items);
+                var batch = before.Count > 0 ? _db.SaveMoveBatch(before) : 0;
+                var result = Organizer.Execute(plans, p => _db.ShortcutsTo(p), progress, moved => batch = _db.SaveMoveBatch(moved, batch));
+                foreach (var r in result.done.Where(r => r.IsMain)) _db.RetargetShortcuts(r.OldPath, r.NewPath);
+                return result;
+            });
+            var byId = items.GroupBy(m => m.Id).ToDictionary(g => g.Key, g => g.First());
+            foreach (var r in done.Where(r => r.Kind == "file")) ApplyNewPath(byId[r.MediaId], r.NewPath);
             _db.SaveScanned(items);
-            if (done.Count > 0) _db.SaveMoveBatch(done);
             ApplyShortcutFolders();
         }
         finally { _fileLock.Release(); }
@@ -1094,10 +1256,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
         ReloadSelection();
         Kick(); // rescan: folder lists, covers and shortcut folders follow the new places
         Notify(nameof(UndoText));
-        var moved = done.Count(r => r.Kind == "file");
+        var moved = done.Count(r => r.IsMain);
         var side = done.Count(r => r.Kind == "side");
         var links = done.Count(r => r.Kind == "newlnk");
-        var msg = (moved > 0 || links == 0 ? $"{moved:N0} dosya yeni yerine taşındı" + (side > 0 ? $" (yanlarında {side:N0} altyazı/kapak dosyası)" : "") : "")
+        var msg = (moved > 0 || links == 0 ? $"{moved:N0} dosya yeni yerine taşındı" + (side > 0 ? $" (yanlarında onlara ait {side:N0} dosya)" : "") : "")
                   + (links > 0 ? (moved > 0 ? "; " : "") + $"diğer sanatçıların klasörlerine {links:N0} kısayol eklendi" : "") + ".";
         if (errors.Count > 0)
         {
@@ -1105,6 +1267,8 @@ public sealed partial class MainViewModel : Observable, IDisposable
             msg += $" {errors.Count:N0} dosya taşınamadı: {errors[0]}";
         }
         Status = msg;
+        // The values fixed above came from the old folders: the files should hold them too.
+        _ = WriteToFilesAsync(items.Where(m => !m.Missing && FileOps.CanWriteTags(m.Path)).ToList(), msg.TrimEnd('.'), missingOnly: true, keepDate: true);
         return msg;
     }
 
@@ -1133,7 +1297,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         {
             var last = _db.LastMoveBatch();
             if (last == null) return null;
-            var files = last.Value.records.Count(r => r.Kind == "file");
+            var files = last.Value.records.Count(r => r.IsMain);
             var links = last.Value.records.Count(r => r.Kind == "newlnk");
             return $"Son düzenleme: {last.Value.at.ToLocalTime():dd.MM.yyyy HH:mm}, {files:N0} dosya" + (links > 0 ? $", {links:N0} kısayol" : "");
         }
@@ -1143,23 +1307,28 @@ public sealed partial class MainViewModel : Observable, IDisposable
     public async Task<string> UndoOrganizeAsync()
     {
         await _fileLock.WaitAsync();
-        int restored, removedLinks; List<string> errors;
+        int restored, removedLinks; List<string> errors; List<MediaItem> fields;
         try
         {
             // Read under the lock: a second undo started meanwhile must not undo the same batch again.
             var last = _db.LastMoveBatch();
             if (last == null) return "Geri alınacak bir düzenleme yok.";
             var (batch, _, records) = last.Value;
-            (restored, removedLinks, errors) = await FileOps.RunAsync(() => Organizer.Undo(records, AllRootPaths));
+            (restored, removedLinks, errors) = await FileOps.RunAsync(() =>
+            {
+                var result = Organizer.Undo(records.Where(r => r.Kind != "field").ToList(), AllRootPaths);
+                foreach (var r in records.Where(r => r.IsMain && File.Exists(r.OldPath))) _db.RetargetShortcuts(r.NewPath, r.OldPath);
+                return result;
+            });
             var byId = _all.GroupBy(m => m.Id).ToDictionary(g => g.Key, g => g.First());
             var changed = new List<MediaItem>();
             foreach (var r in records.Where(r => r.Kind == "file"))
             {
                 if (!byId.TryGetValue(r.MediaId, out var m) || !File.Exists(r.OldPath)) continue;
                 ApplyNewPath(m, r.OldPath);
-                _db.RetargetShortcuts(r.NewPath, r.OldPath);
                 changed.Add(m);
             }
+            fields = RestoreArranged(records.Where(r => r.Kind == "field"), byId);
             _db.SaveScanned(changed);
             _db.DeleteMoveBatch(batch);
             ApplyShortcutFolders();
@@ -1177,6 +1346,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
             msg += $" {errors.Count:N0} dosya geri taşınamadı: {errors[0]}";
         }
         Status = msg;
+        _ = WriteToFilesAsync(fields.Where(m => !m.Missing && FileOps.CanWriteTags(m.Path)).ToList(), msg.TrimEnd('.'), keepDate: true);
         return msg;
     }
 
@@ -1216,10 +1386,10 @@ public sealed partial class MainViewModel : Observable, IDisposable
     }
 
     // ---------- playback ----------
-    public void Play(MediaItem? m)
+    public void Play(MediaItem? m, bool alone = false)
     {
         if (m == null) return;
-        var all = Edit.Items.Count > 1 && Edit.Items.Contains(m) ? Edit.Items.ToList() : new List<MediaItem> { m };
+        var all = !alone && Edit.Items.Count > 1 && Edit.Items.Contains(m) ? Edit.Items.ToList() : new List<MediaItem> { m };
         // The clicked kind decides the program: videos -> video player, photos -> photo viewer, music -> music player.
         var targets = all.Where(t => t.Kind == m.Kind).ToList();
         var program = m.Kind switch { MediaKind.Photo => PhotoViewerPath, MediaKind.Audio => MusicPlayerPath, _ => PlayerPath };
@@ -1266,6 +1436,7 @@ public sealed partial class MainViewModel : Observable, IDisposable
         if (_archiveOpen) { ArchiveOpen = false; ForgetArchivedThumbs(); }
         foreach (var w in _watchers) w.Dispose();
         _debounce?.Dispose();
+        _waitTimer?.Stop();
         _work?.Cancel();
         _thumbCts?.Cancel();
         _db.Dispose();

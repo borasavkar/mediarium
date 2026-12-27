@@ -3,17 +3,19 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:Mediarium.ViewModels"
         xmlns:vwp="clr-namespace:WpfToolkit.Controls;assembly=VirtualizingWrapPanel"
-        Title="Kişi önerileri" Icon="/Mediarium.ico" Width="980" Height="720" MinWidth="520" MinHeight="400"
+        Title="Kişiler" Icon="/Mediarium.ico" Width="980" Height="720" MinWidth="740" MinHeight="400"
         WindowStartupLocation="CenterOwner" Background="{StaticResource Panel}" Foreground="{StaticResource Text}"
         FontFamily="Segoe UI" FontSize="13">
     <DockPanel Margin="14">
         <TextBlock DockPanel.Dock="Top" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"
-                   Text="Fotoğraflar arka planda taranır ve yüzler, başka fotoğraflarda isim verdiğiniz kişilerle karşılaştırılır. Çok benzeyenler kendiliğinden eklenir (Otomatik eklenenler); arada kalanlar burada size sorulur. &quot;Evet&quot; dediğiniz yüzler o kişinin örneği olur ve sonraki tanımalar iyileşir; &quot;Hayır&quot; dediğiniz öneri bir daha gelmez. Bir yüze çift tıklarsanız fotoğraf Yüzler penceresinde açılır."/>
+                   Text="Fotoğraflar arka planda taranır ve yüzler, başka fotoğraflarda isim verdiğiniz kişilerle karşılaştırılır. Eğittiğiniz kişilere çok benzeyenler kendiliğinden eklenir (Otomatik eklenenler); diğerleri burada size sorulur. Tek tek &quot;Evet&quot; dediğiniz yüzler o kişinin örneği olur; &quot;Hayır&quot; dedikleriniz bir daha gelmez ve onlara benzeyenler de elenir. &quot;Yok say&quot; tanımadıklarınız içindir: o yüz ve ona çok benzeyenler bir daha önerilmez. Yanlışlar çoksa &quot;Kişileri eğit…&quot; ile toplu düzeltebilirsiniz. Bir yüze çift tıklarsanız fotoğraf Yüzler penceresinde açılır."/>
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
             <ComboBox x:Name="PersonFilter" DockPanel.Dock="Right" MinWidth="220" MaxWidth="320" SelectionChanged="PersonFilter_SelectionChanged"
                       ToolTip="Yalnızca bir kişinin yüzlerini göster"/>
             <TextBlock DockPanel.Dock="Right" Text="Kişi:" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <StackPanel Orientation="Horizontal">
+                <Button Content="🎓 Kişileri eğit…" Margin="0,0,12,0" Click="Train_Click"
+                        ToolTip="Kişilerin yüzlerine gruplar halinde bakın: yanlışları toplu düzeltin, isimsiz yüzlere toplu isim verin"/>
                 <RadioButton x:Name="ShowSuggested" Style="{StaticResource TabRadio}" GroupName="tab" IsChecked="True" Checked="Tab_Checked"/>
                 <RadioButton x:Name="ShowAuto" Style="{StaticResource TabRadio}" GroupName="tab" Checked="Tab_Checked"/>
             </StackPanel>
@@ -41,7 +43,7 @@
                 </ListBox.ItemContainerStyle>
                 <ListBox.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <vwp:VirtualizingWrapPanel ItemSize="180,280" SpacingMode="None" StretchItems="False"/>
+                        <vwp:VirtualizingWrapPanel ItemSize="180,338" SpacingMode="None" StretchItems="False"/>
                     </ItemsPanelTemplate>
                 </ListBox.ItemsPanel>
                     <ListBox.ItemTemplate>
@@ -87,6 +89,17 @@
                                             </Button.Style>
                                         </Button>
                                     </Grid>
+                                    <Button Content="Başka biri…" Margin="0,6,0,0" Click="Other_Click" ToolTip="Doğru kişinin adını yazın"/>
+                                    <Button Content="Yok say" Margin="0,6,0,0" Click="Ignore_Click"
+                                            ToolTip="Tanımadığınız biri: bu yüz ve başka fotoğraflarda ona çok benzeyenler bir daha önerilmez. &quot;Kişileri eğit&quot; penceresindeki &quot;Yok sayılanlar&quot; listesinden geri alabilirsiniz.">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Auto}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
                                 </StackPanel>
                             </Border>
                         </DataTemplate>

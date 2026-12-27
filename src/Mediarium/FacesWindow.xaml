@@ -6,7 +6,7 @@
         FontFamily="Segoe UI" FontSize="13">
     <DockPanel Margin="14">
         <TextBlock DockPanel.Dock="Top" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
-                   Text="Kesik çizgili kutular bulunan, henüz isim verilmemiş yüzlerdir. Bir kutuya tıklayıp kişinin adını yazın ve Enter'a basın. Başka fotoğraflarda isim verdiğiniz birine benzeyen yüzün altında &quot;Ad?&quot; önerisi çıkar; doğruysa ✓ ile onaylayın. Öneriler tahmindir, onaylamadıkça kaydedilmez. Bulunamayan bir yüz için fareyle resmin üzerine kutu çizin. İsim verilmeyen kutular kaydedilmez."/>
+                   Text="Kesik çizgili kutular bulunan, henüz isim verilmemiş yüzlerdir. Bir kutuya tıklayıp kişinin adını yazın ve Enter'a basın. Başka fotoğraflarda isim verdiğiniz birine benzeyen yüzün altında &quot;Ad?&quot; önerisi çıkar; doğruysa ✓ ile onaylayın. Öneriler tahmindir, onaylamadıkça kaydedilmez. Bulunamayan bir yüz için fareyle resmin üzerine kutu çizin. Tanımadığınız bir yüzün bir daha sorulmaması için kutusuna tıklayıp &quot;Yok say&quot; deyin."/>
         <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <Button x:Name="AcceptAllButton" Content="Önerileri onayla" Visibility="Collapsed" Margin="0,0,16,0" Click="AcceptAll_Click"
@@ -30,7 +30,7 @@
                         <TextBox x:Name="NameBox" Width="240" PreviewKeyDown="NameBox_PreviewKeyDown"/>
                         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                             <Button Content="Tamam" Style="{StaticResource AccentButton}" Click="ApplyName_Click"/>
-                            <Button Content="Kutuyu sil" Margin="6,0,0,0" Click="DeleteFace_Click"/>
+                            <Button x:Name="DeleteButton" Content="Kutuyu sil" Margin="6,0,0,0" Click="DeleteFace_Click"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>

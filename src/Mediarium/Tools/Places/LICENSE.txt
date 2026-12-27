@@ -1,0 +1,4 @@
+places.txt.gz is made from GeoNames data (https://www.geonames.org/), licensed under the
+Creative Commons Attribution 4.0 License (https://creativecommons.org/licenses/by/4.0/).
+Changes: only place names, positions, provinces and countries are kept, some names are in
+Turkish, and a few districts were added (see tools/places.py).

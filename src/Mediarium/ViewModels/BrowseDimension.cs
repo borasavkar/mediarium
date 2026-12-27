@@ -8,10 +8,12 @@ public sealed class BrowseEntry : Observable
 {
     public BrowseEntry(string name, int count, string? note, string? display = null)
     {
-        Name = name; Count = count; Note = note; DisplayName = display ?? name;
+        Name = name; Count = count; Note = note; DisplayName = display ?? Value;
     }
     /// <summary>The value used for filtering (<see cref="BrowseDimension.NoneKey"/> for "no value").</summary>
     public string Name { get; }
+    /// <summary>The value itself: in the "Hepsi" view <see cref="Name"/> also says which kind of file it belongs to.</summary>
+    public string Value => BrowseDimension.Plain(Name);
     /// <summary>What the list shows.</summary>
     public string DisplayName { get; }
     /// <summary>One particular folder (its full path); a plain folder name covers every folder with that name.</summary>
@@ -44,19 +46,52 @@ public sealed class BrowseDimension : Observable
     private readonly string? _photoTitle, _photoNoneTitle;
     public string Key { get; }
 
-    /// <summary>True while only photos are shown: the artist list is then the list of people in the photos.</summary>
-    public bool ForPhotos { get; set; }
+    private MediaKind? _scope = MediaKind.Video;
+    /// <summary>
+    /// The kind of files shown (null = all). Videos, photos and music each keep their own choice and list search:
+    /// an artist chosen for videos must not filter the photos.
+    /// </summary>
+    public MediaKind? Scope
+    {
+        get => _scope;
+        set
+        {
+            if (_scope == value) return;
+            _kept[Slot] = (Selected, _filter);
+            _scope = value;
+            (Selected, _filter) = _kept.TryGetValue(Slot, out var k) ? k : (new(StringComparer.OrdinalIgnoreCase), "");
+            Notify(nameof(FilterText));
+            Notify(nameof(IsShown));
+        }
+    }
+    private readonly Dictionary<int, (HashSet<string> Selected, string Filter)> _kept = new();
+    private int Slot => _scope is { } k ? (int)k : -1;
+
+    /// <summary>Only photos are shown: the artist list is then the list of people in the photos.</summary>
+    private bool ForPhotos => _scope == MediaKind.Photo;
     public string Title => ForPhotos && _photoTitle != null ? _photoTitle : _title;
     /// <summary>"(Sanatçısı olmayan)" and so on.</summary>
     public string NoneTitle => ForPhotos && _photoNoneTitle != null ? _photoNoneTitle : _noneTitle;
+    /// <summary>The list of places: it exists for photos only (under "Hepsi" it lists and filters just the photos).</summary>
+    public bool PhotosOnly => Key == Fields.Place;
+    public bool IsShown => !PhotosOnly || _scope is null or MediaKind.Photo;
+    public bool IsAbout(MediaItem m) => !PhotosOnly || m.IsPhoto;
     public bool IsFolder => Key == FolderKey;
     /// <summary>The list of stars ("★★★"): exactly that many, unlike the toolbar's "Puan ≥".</summary>
     public bool IsRating => Key == RatingKey;
 
+    /// <summary>With all kinds shown together, a video's artist and a person in a photo with the same name are two entries
+    /// (folders and stars mean the same for every kind).</summary>
+    private bool ByKind => _scope == null && !IsFolder && !IsRating;
+    private const char KindMark = '\u0002';
+    /// <summary>The kind a "Hepsi" entry belongs to, or null.</summary>
+    public static MediaKind? KindOf(string key) => key.Length > 1 && key[0] == KindMark ? (MediaKind)(key[1] - '0') : null;
+    public static string Plain(string key) => KindOf(key) == null ? key : key[2..];
+
     /// <summary>Folder names cannot contain a backslash, so one means a full path: that folder only.</summary>
     public static bool IsPath(string name) => name.Contains('\\');
 
-    public HashSet<string> Selected { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Selected { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
 
     private string _filter = "";
     public string FilterText
@@ -68,14 +103,17 @@ public sealed class BrowseDimension : Observable
     private List<BrowseEntry> _all = new();
     public ObservableCollection<BrowseEntry> Visible { get; } = new();
 
+    /// <summary>The entries of this list the item belongs to.</summary>
     public IEnumerable<string> ValuesOf(MediaItem m) =>
         IsFolder ? m.Segments.Select(s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase)
         : IsRating ? (m.Rating > 0 ? new[] { new string('★', m.Rating) } : Array.Empty<string>())
+        : ByKind ? m.Get(Key).Select(v => $"{KindMark}{(int)m.Kind}{v}")
         : m.Get(Key);
 
     public bool Matches(MediaItem m)
     {
         if (Selected.Count == 0) return true;
+        if (!IsAbout(m)) return false;
         if (IsFolder && Selected.Any(IsPath) && m.FolderPaths.Any(Selected.Contains)) return true;
         var any = false;
         foreach (var v in ValuesOf(m))

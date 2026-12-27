@@ -16,17 +16,14 @@ public sealed record FoundFace(FaceBox Box, float[]? Print);
 /// </summary>
 public static class FaceAi
 {
-    /// <summary>OpenCV's suggested limit for SFace: from this similarity on, two faces are probably the same person.</summary>
-    public const double SamePerson = 0.363;
-
     private const int N = 640;      // YuNet's fixed input size
     private const int MaxSide = 3000;
     private static readonly SemaphoreSlim Gate = new(1, 1);
-    private static readonly Lazy<(InferenceSession Detect, InferenceSession Print)?> Sessions = new(Open);
+    private static readonly Lazy<(InferenceSession Detect, FacePrinter Print)?> Sessions = new(Open);
 
     public static bool Available => Sessions.Value != null;
 
-    private static (InferenceSession, InferenceSession)? Open()
+    private static (InferenceSession, FacePrinter)? Open()
     {
         try
         {
@@ -36,7 +33,7 @@ public static class FaceAi
                 LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
                 IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2),
             };
-            return (new InferenceSession(Resource("yunet.onnx"), opt), new InferenceSession(Resource("sface_int8.onnx"), opt));
+            return (new InferenceSession(Resource("yunet.onnx"), opt), new FacePrinter(opt));
         }
         catch (Exception ex)
         {
@@ -45,7 +42,7 @@ public static class FaceAi
         }
     }
 
-    private static byte[] Resource(string name)
+    internal static byte[] Resource(string name)
     {
         using var s = typeof(FaceAi).Assembly.GetManifestResourceStream("facemodels/" + name)
             ?? throw new FileNotFoundException("Yüz modeli exe'de yok: " + name);
@@ -55,16 +52,12 @@ public static class FaceAi
     }
 
     /// <summary>1 = the same picture of a face, around 0 = unrelated faces.</summary>
-    public static double Similarity(float[] a, float[] b)
-    {
-        double s = 0;
-        for (int i = 0; i < a.Length && i < b.Length; i++) s += a[i] * b[i];
-        return s;
-    }
+    public static double Similarity(float[] a, float[] b) => FaceMatcher.Dot(a, b);
 
     /// <summary>
     /// Finds the faces in a photo and makes a print of each. The given boxes (faces already named, or drawn by hand)
-    /// get a print too: <see cref="ScanResult.Given"/> has one entry per given box, in the same order.
+    /// get a print too: <see cref="ScanResult.Given"/> has one entry per given box, in the same order. A box in which no eyes
+    /// and mouth can be found (the back of a head, a pet) has none: such a print says nothing about who it is.
     /// Without the models, Windows' own face finder is used and there are no prints.
     /// </summary>
     public static async Task<ScanResult> ScanAsync(string path, IReadOnlyList<FaceBox> given, bool find = true)
@@ -75,7 +68,7 @@ public static class FaceAi
             var boxes = find ? await FaceFinder.FindAsync(path) : new List<FaceBox>();
             return new ScanResult(boxes.Select(b => new FoundFace(b, null)).ToList(), given.Select(b => new FoundFace(b, null)).ToList());
         }
-        var (px, w, h) = await LoadAsync(path);
+        var (px, w, h, fullW, fullH) = await LoadAsync(path);
         await Gate.WaitAsync();
         try
         {
@@ -100,9 +93,9 @@ public static class FaceAi
                     // The found face that is this box, if any; otherwise look for the eyes and mouth inside the box.
                     var match = found.Where(f => f.Box.Overlap(g) > 0.3).OrderByDescending(f => f.Box.Overlap(g)).Select(f => f.Lm).FirstOrDefault()
                                 ?? Landmarks(detect, px, w, h, g.X * w, g.Y * h, g.W * w, g.H * h);
-                    givenFaces.Add(new FoundFace(g, match != null ? Print(print, px, w, h, match) : PlainPrint(print, px, w, h, g)));
+                    givenFaces.Add(new FoundFace(g, match != null ? Print(print, px, w, h, match) : null));
                 }
-                return new ScanResult(faces, givenFaces);
+                return new ScanResult(faces, givenFaces) { Width = fullW, Height = fullH };
             });
         }
         catch (Exception ex)
@@ -113,7 +106,12 @@ public static class FaceAi
         finally { Gate.Release(); }
     }
 
-    public sealed record ScanResult(List<FoundFace> Found, List<FoundFace> Given);
+    public sealed record ScanResult(List<FoundFace> Found, List<FoundFace> Given)
+    {
+        /// <summary>The photo's size as it is shown (0 = not known).</summary>
+        public int Width { get; init; }
+        public int Height { get; init; }
+    }
 
     /// <summary>The face (with some room around it) cut out of the photo, about <paramref name="size"/> pixels square. Null if unreadable.</summary>
     public static async Task<System.Windows.Media.Imaging.BitmapSource?> CropAsync(string path, FaceBox box, int size)
@@ -148,7 +146,7 @@ public static class FaceAi
     }
 
     // ---------- picture ----------
-    private static async Task<(byte[] Px, int W, int H)> LoadAsync(string path)
+    private static async Task<(byte[] Px, int W, int H, int FullW, int FullH)> LoadAsync(string path)
     {
         var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(Path.GetFullPath(path));
         using var st = await file.OpenReadAsync();
@@ -162,7 +160,7 @@ public static class FaceAi
         };
         var pd = await dec.GetPixelDataAsync(WinImg.BitmapPixelFormat.Bgra8, WinImg.BitmapAlphaMode.Premultiplied, tr,
             WinImg.ExifOrientationMode.RespectExifOrientation, WinImg.ColorManagementMode.DoNotColorManage);
-        return (pd.DetachPixelData(), (int)tr.ScaledWidth, (int)tr.ScaledHeight);
+        return (pd.DetachPixelData(), (int)tr.ScaledWidth, (int)tr.ScaledHeight, (int)w, (int)h);
     }
 
     /// <summary>Colour at (x, y) with bilinear blending: blue, green, red.</summary>
@@ -259,18 +257,20 @@ public static class FaceAi
         // The face fills about half of the window, well inside the sizes YuNet finds.
         var side = Math.Max(bw, bh) * 2.2;
         double x0 = bx + bw / 2 - side / 2, y0 = by + bh / 2 - side / 2;
-        var best = RunDetector(s, px, w, h, x0, y0, side / N, 0.5)
+        var box = new FaceBox("", bx, by, bw, bh);
+        var best = RunDetector(s, px, w, h, x0, y0, side / N, 0.65)
+            .Where(d => new FaceBox("", d.X, d.Y, d.W, d.H).Overlap(box) > 0.25)
             .OrderByDescending(d => d.Score - Math.Sqrt(Math.Pow(d.X + d.W / 2 - (bx + bw / 2), 2) + Math.Pow(d.Y + d.H / 2 - (by + bh / 2), 2)) / side)
             .FirstOrDefault();
         return best?.Lm;
     }
 
-    // ---------- face prints (SFace) ----------
-    // Where the eyes, nose and mouth corners sit in the 112×112 picture SFace expects.
+    // ---------- face prints ----------
+    // Where the eyes, nose and mouth corners sit in the 112×112 picture the print models expect.
     private static readonly double[] Ref = { 38.2946, 51.6963, 73.5318, 51.5014, 56.0252, 71.7366, 41.5493, 92.3655, 70.7299, 92.2041 };
 
     /// <summary>Turns, scales and moves the face so its eyes, nose and mouth land on <see cref="Ref"/>, then makes its print.</summary>
-    private static float[]? Print(InferenceSession s, byte[] px, int w, int h, double[] lm)
+    private static float[]? Print(FacePrinter printer, byte[] px, int w, int h, double[] lm)
     {
         double ax = 0, ay = 0, bx = 0, by = 0;
         for (int i = 0; i < 5; i++) { ax += lm[2 * i]; ay += lm[2 * i + 1]; bx += Ref[2 * i]; by += Ref[2 * i + 1]; }
@@ -284,38 +284,11 @@ public static class FaceAi
         if (var < 1e-6) return null;
         double p = sxx / var, q = sxy / var, d = p * p + q * q; // face -> 112 box: [p -q; q p] * point + t
         double tx = bx - (p * ax - q * ay), ty = by - (q * ax + p * ay);
-        return Embed(s, (x, y) =>
+        return printer.Make((x, y) =>
         {
             double ux = x - tx, uy = y - ty;
             return Sample(px, w, h, (p * ux + q * uy) / d, (-q * ux + p * uy) / d);
-        });
-    }
-
-    /// <summary>When no eyes or mouth can be found: the box itself, squared. Less reliable, but better than nothing.</summary>
-    private static float[]? PlainPrint(InferenceSession s, byte[] px, int w, int h, FaceBox b)
-    {
-        double bw = b.W * w, bh = b.H * h, side = Math.Max(bw, bh);
-        double x0 = b.X * w + bw / 2 - side / 2, y0 = b.Y * h + bh / 2 - side / 2, k = side / 112;
-        return Embed(s, (x, y) => Sample(px, w, h, x0 + x * k, y0 + y * k));
-    }
-
-    private static float[]? Embed(InferenceSession s, Func<int, int, (float B, float G, float R)> pixel)
-    {
-        var t = new DenseTensor<float>(new[] { 1, 3, 112, 112 });
-        var span = t.Buffer.Span;
-        for (int y = 0; y < 112; y++)
-            for (int x = 0; x < 112; x++)
-            {
-                var (B, G, R) = pixel(x, y);
-                var o = y * 112 + x;
-                span[o] = R; span[112 * 112 + o] = G; span[2 * 112 * 112 + o] = B; // SFace takes red, green, blue
-            }
-        using var res = s.Run(new[] { NamedOnnxValue.CreateFromTensor("data", t) });
-        var v = res.First().AsEnumerable<float>().ToArray();
-        var n = Math.Sqrt(v.Sum(a => (double)a * a));
-        if (n < 1e-9) return null;
-        for (int i = 0; i < v.Length; i++) v[i] = (float)(v[i] / n);
-        return v;
+        }, 1 / Math.Sqrt(d));
     }
 
     // ---------- storing prints ----------

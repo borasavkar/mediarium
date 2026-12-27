@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using Mediarium.Data;
+using Mediarium.Services;
 
 namespace Mediarium;
 
@@ -22,7 +23,7 @@ public partial class App : Application
         {
             Log(ex.Exception);
             MessageBox.Show("Beklenmeyen bir hata oldu:\n\n" + ex.Exception.Message + "\n\nAyrıntı: " + ErrorLog,
-                "Mediarium", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Edition.Name, MessageBoxButton.OK, MessageBoxImage.Warning);
             ex.Handled = true;
         };
         TaskScheduler.UnobservedTaskException += (_, ex) => { Log(ex.Exception); ex.SetObserved(); };
@@ -30,6 +31,15 @@ public partial class App : Application
         // Every window gets a dark title bar to match the rest of the app.
         EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
             new RoutedEventHandler((s, _) => UseDarkTitleBar((Window)s)));
+        // The library of older versions is split into videos, photos and music before anything opens it.
+        try { Edition.Prepare(LibraryDb.AppDataDir); LibraryDb.SplitOldLibrary(); }
+        catch (Exception ex)
+        {
+            Log(ex);
+            MessageBox.Show("Kitaplık açılamadı; hiçbir bilgi silinmedi. Mediarium açıksa onu kapatıp yeniden deneyin.\n\n" + ex.Message,
+                Edition.Name, MessageBoxButton.OK, MessageBoxImage.Warning);
+            Environment.Exit(1);
+        }
         base.OnStartup(e);
     }
 

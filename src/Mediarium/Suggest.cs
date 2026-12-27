@@ -19,6 +19,9 @@ public static class Suggest
     /// <summary>Set by the main window: the values used so far for a field ("artist", "tag"…).</summary>
     public static Func<string, IReadOnlyList<string>>? Provider { get; set; }
 
+    /// <summary>More values for a field, offered only while typing (a long ready-made list, such as place names).</summary>
+    public static Func<string, IReadOnlyList<string>>? MoreProvider { get; set; }
+
     public static readonly DependencyProperty FieldProperty = DependencyProperty.RegisterAttached(
         "Field", typeof(string), typeof(Suggest), new PropertyMetadata(null, OnFieldChanged));
     public static string? GetField(DependencyObject d) => (string?)d.GetValue(FieldProperty);
@@ -48,6 +51,7 @@ public static class Suggest
         private readonly Border _border;
         private readonly ListBox _list;
         private IReadOnlyList<string> _values = Array.Empty<string>();
+        private IReadOnlyList<string>? _more;
         private bool _allMode, _changing;
 
         public State(TextBox tb)
@@ -126,20 +130,25 @@ public static class Suggest
             var (s, e) = CurrentPart();
             var typed = IsMixed ? "" : _tb.Text[s..e].Trim();
             if (typed.Length == 0) { Close(); return; }
+            _more ??= MoreProvider?.Invoke(GetField(_tb) ?? "") ?? Array.Empty<string>();
             var others = new HashSet<string>(BoxValues(), StringComparer.CurrentCultureIgnoreCase);
             others.Remove(typed);
             var cmp = CultureInfo.CurrentCulture.CompareInfo;
-            var pool = _values.Where(v => !others.Contains(v)).ToList();
+            var pool = _values.Concat(_more.Except(_values, StringComparer.CurrentCultureIgnoreCase)).Where(v => !others.Contains(v)).ToList();
             var matches = pool.Where(v => cmp.IsPrefix(v, typed, CompareOptions.IgnoreCase))
                 .Concat(pool.Where(v => !cmp.IsPrefix(v, typed, CompareOptions.IgnoreCase) && cmp.IndexOf(v, typed, CompareOptions.IgnoreCase) >= 0))
                 .Take(200).ToList();
+            // Names spelled a letter or two differently ("Ada Star" typed, "Ada Starr" in the library).
+            var key = Services.NameLikeness.Key(typed);
+            var close = matches.Count >= 200 ? new HashSet<string>() : _values.Where(v => !others.Contains(v) && !matches.Contains(v) && Services.NameLikeness.StartsLike(Services.NameLikeness.Key(v), key)).Take(20).ToHashSet();
+            matches.AddRange(close);
             // Nothing to offer, or the only match is exactly what was typed.
             if (matches.Count == 0 || (matches.Count == 1 && string.Equals(matches[0], typed, StringComparison.CurrentCultureIgnoreCase)))
             {
                 Close();
                 return;
             }
-            Show(matches, inBox: null);
+            Show(matches, inBox: null, close);
         }
 
         private void Fill()
@@ -148,7 +157,7 @@ public static class Suggest
             Show(_values, new HashSet<string>(BoxValues(), StringComparer.CurrentCultureIgnoreCase));
         }
 
-        private void Show(IReadOnlyList<string> values, HashSet<string>? inBox)
+        private void Show(IReadOnlyList<string> values, HashSet<string>? inBox, HashSet<string>? close = null)
         {
             var keep = (_list.SelectedItem as ListBoxItem)?.Tag as string;
             _list.Items.Clear();
@@ -160,6 +169,12 @@ public static class Suggest
                     var mark = new TextBlock { Text = inBox.Contains(v) ? "✓" : "", Width = 18, Foreground = (Brush)_tb.FindResource("Accent"), FontWeight = FontWeights.Bold };
                     DockPanel.SetDock(mark, Dock.Left);
                     row.Children.Add(mark);
+                }
+                if (close?.Contains(v) == true)
+                {
+                    var note = new TextBlock { Text = "yakın yazılış", FontSize = 11, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = (Brush)_tb.FindResource("Muted") };
+                    DockPanel.SetDock(note, Dock.Right);
+                    row.Children.Add(note);
                 }
                 row.Children.Add(new TextBlock { Text = v, TextTrimming = TextTrimming.CharacterEllipsis });
                 var item = new ListBoxItem { Content = row, Tag = v };

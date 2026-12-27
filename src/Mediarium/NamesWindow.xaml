@@ -1,0 +1,72 @@
+<Window x:Class="Mediarium.NamesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Mediarium.ViewModels"
+        Title="Yakın yazılmış adlar" Icon="/Mediarium.ico" Width="860" Height="680" MinWidth="640" MinHeight="360"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource Panel}" Foreground="{StaticResource Text}"
+        FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <!-- A spelling to choose: the name, and in how many files it is. -->
+        <Style x:Key="Spelling" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="ToolTip" Value="Doğru yazılış bu: ötekini taşıyan dosyalar da bu adı alır"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="16">
+        <TextBlock DockPanel.Dock="Top" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12"
+                   Text="Birkaç harf farkla yazılmış adlar. Doğru yazılışa tıklayın: ötekini taşıyan dosyalar da o adı alır. İkisi gerçekten başkaysa &quot;Farklı&quot; deyin, bir daha sorulmaz. En yakın çiftler üsttedir."/>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <Button DockPanel.Dock="Right" Content="Kapat" IsCancel="True" MinWidth="80"/>
+            <Button x:Name="UndoButton" DockPanel.Dock="Left" Content="Geri al" Click="Undo_Click"/>
+            <TextBlock x:Name="Info" Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="12,0"/>
+        </DockPanel>
+        <Border BorderBrush="{StaticResource Line}" BorderThickness="1" Background="{StaticResource Bg}">
+            <Grid>
+                <TextBlock x:Name="Empty" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <ListBox x:Name="Pairs" Background="Transparent" BorderThickness="0" Focusable="False" HorizontalContentAlignment="Stretch"
+                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Focusable" Value="False"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:NamePair}">
+                            <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,7">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="130"/>
+                                        <ColumnDefinition/>
+                                        <ColumnDefinition/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Where}" Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <Button Grid.Column="1" Style="{StaticResource Spelling}" Margin="0,0,8,0" Tag="{Binding A}" Click="Right_Click">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding A}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding CountTextA}" FontSize="11" Foreground="{StaticResource Muted}"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="2" Style="{StaticResource Spelling}" Margin="0,0,8,0" Tag="{Binding B}" Click="Right_Click">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding B}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding CountTextB}" FontSize="11" Foreground="{StaticResource Muted}"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Grid.Column="3" Content="Farklı" VerticalAlignment="Center" Click="Apart_Click" ToolTip="Bunlar iki ayrı ad: bir daha sorma"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </Border>
+    </DockPanel>
+</Window>

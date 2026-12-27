@@ -117,7 +117,18 @@
                     <Button Content="Durdur" Command="{Binding StopCommand}" Margin="6,0,0,0"
                             Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}"/>
                     <Button Content="🗂 Düzenle…" Margin="6,0,0,0" Click="Organize_Click"
-                            ToolTip="Listede görünen dosyaları iTunes gibi klasörlerine yerleştir (önce önizleme gösterilir)"/>
+                            ToolTip="Fotoğrafları yıl, albüm ve kişiye göre; video ve müziği sanatçı ve albüme göre klasörlerine yerleştir (önce önizleme gösterilir)"/>
+                    <Button x:Name="AlikeButton" Content="≈ Benzerler ▾" Margin="6,0,0,0" Click="Alike_Click"
+                            ToolTip="Aynı ya da benzer videoları ve fotoğrafları, yakın yazılmış adları bul">
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="🎬 Benzer videolar…" Click="AlikeVideos_Click"/>
+                                <MenuItem Header="🖼 Benzer fotoğraflar…" Click="AlikePhotos_Click"/>
+                                <Separator/>
+                                <MenuItem Header="Yakın yazılmış adlar…" Click="AlikeNames_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
                     <Button Content="{Binding PeopleButtonText}" Margin="6,0,0,0" Click="People_Click"
                             Visibility="{Binding HasPeopleWork, Converter={StaticResource BoolVis}}"
                             ToolTip="Fotoğraflarda yüzünden tanınan kişiler: sorulanlar ve kendiliğinden eklenenler"/>
@@ -249,6 +260,7 @@
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type vm:BrowseDimension}">
                             <RadioButton Style="{StaticResource TabRadio}" GroupName="dims" Content="{Binding Header}"
+                                         Visibility="{Binding IsShown, Converter={StaticResource BoolVis}}"
                                          Checked="Dimension_Checked" Loaded="Dimension_Loaded"/>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -355,6 +367,10 @@
                                     </Border.Style>
                                     <TextBlock Text="{Binding DurationText}" FontSize="11"/>
                                 </Border>
+                                <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Background="#B0000000" CornerRadius="3"
+                                        Padding="4,1" Margin="4">
+                                    <TextBlock Text="{Binding SizeText}" FontSize="11"/>
+                                </Border>
                             </Grid>
                             <TextBlock Text="{Binding Title}" Margin="2,5,2,0" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
                             <TextBlock Text="{Binding Artists}" Margin="2,1,2,0" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" FontSize="12"/>
@@ -435,6 +451,7 @@
                     <DataGridTextColumn Header="Süre" SortMemberPath="Süre" Binding="{Binding DurationText}" Width="60" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Çözünürlük" SortMemberPath="Çözünürlük" Binding="{Binding ResolutionText}" Width="85" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Çekim tarihi" SortMemberPath="Çekim tarihi" Binding="{Binding TakenText}" Width="110" ElementStyle="{StaticResource CellText}"/>
+                    <DataGridTextColumn Header="Yer" SortMemberPath="Yer" Binding="{Binding Places}" Width="1.5*" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Makine" SortMemberPath="Makine" Binding="{Binding Camera}" Width="*" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Boyut" SortMemberPath="Boyut" Binding="{Binding SizeText}" Width="75" ElementStyle="{StaticResource CellText}"/>
                     <DataGridTextColumn Header="Uzantı" Binding="{Binding Extension}" Width="55" SortMemberPath="Dosya türü" ElementStyle="{StaticResource CellText}"/>
@@ -565,6 +582,18 @@
                             <TextBlock Text="Boş bırakılırsa yıl klasörü yapılmaz" Foreground="{StaticResource Muted}" FontSize="11"
                                        VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="Wrap"/>
                         </DockPanel>
+                        <StackPanel Visibility="{Binding OnlyPhotos, Converter={StaticResource BoolVis}}">
+                            <TextBlock Text="Yer (çekildiği yer)" Foreground="{StaticResource Muted}" FontSize="11"/>
+                            <Grid Margin="0,2,0,8">
+                                <TextBox x:Name="PlaceBox" Text="{Binding Place, UpdateSourceTrigger=PropertyChanged}" local:Suggest.Field="place" Padding="5,4,26,4"
+                                         ToolTip="Örneğin: Çeşme, İzmir. Dosyada konum varsa hazır gelir; değiştirebilirsiniz."/>
+                                <Button Content="▾" Tag="{Binding ElementName=PlaceBox}" Click="SuggestAll_Click" Style="{StaticResource SuggestButton}"/>
+                            </Grid>
+                            <Popup PlacementTarget="{Binding ElementName=PlaceBox}" Placement="Left" HorizontalOffset="-8" AllowsTransparency="True" PopupAnimation="Fade"
+                                   Width="280" IsOpen="{Binding IsKeyboardFocusWithin, ElementName=PlaceBox, Mode=OneWay}">
+                                <ContentControl Content="{Binding PlaceValues}" ContentTemplate="{StaticResource MixedValuesTemplate}"/>
+                            </Popup>
+                        </StackPanel>
                         <TextBlock Text="Etiketler" Foreground="{StaticResource Muted}" FontSize="11"/>
                         <Grid Margin="0,2,0,4">
                             <TextBox x:Name="TagsBox" Text="{Binding Tags, UpdateSourceTrigger=PropertyChanged}" local:Suggest.Field="tag" Padding="5,4,26,4"/>
@@ -637,6 +666,9 @@
                                 <Run Text="Çekim: "/><Run Text="{Binding First.TakenInfo, Mode=OneWay}"/>
                             </TextBlock>
                             <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0">
+                                <Run Text="Konum: "/><Run Text="{Binding First.PositionInfo, Mode=OneWay}"/>
+                            </TextBlock>
+                            <TextBlock FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0">
                                 <Run Text="Makine: "/><Run Text="{Binding First.CameraInfo, Mode=OneWay}"/>
                             </TextBlock>
                         </StackPanel>
@@ -650,6 +682,8 @@
             <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Foreground="{StaticResource Muted}"/>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding ThumbStatus}" Foreground="{StaticResource Muted}" Margin="0,0,20,0"/>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding CompleteText}" Foreground="{StaticResource Muted}" Margin="0,0,20,0"/>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding WaitingText}" ToolTip="{Binding WaitingNames}" Foreground="{StaticResource Star}" Margin="0,0,20,0"/>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding TagStatus}" Foreground="{StaticResource Muted}" Margin="0,0,20,0"/>
                 <TextBlock DockPanel.Dock="Right" Text="{Binding FaceStatus}" Foreground="{StaticResource Muted}" Margin="0,0,20,0"/>
                 <TextBlock Text="{Binding Status}" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>

@@ -8,7 +8,6 @@ namespace Mediarium;
 public partial class SettingsWindow : Window
 {
     private readonly MainViewModel _vm;
-    private readonly string _ignoredAtStart;
 
     public SettingsWindow(MainViewModel vm)
     {
@@ -16,12 +15,14 @@ public partial class SettingsWindow : Window
         _vm = vm;
         DataContext = vm;
         DataPath.Text = LibraryDb.AppDataDir;
-        VersionText.Text = $"Mediarium {App.Version} · github.com/borasavkar/mediarium";
-        IgnoredBox.Text = _ignoredAtStart = vm.IgnoredValuesText;
-        // The list is applied when the window closes (not on every key press).
+        VersionText.Text = $"{Services.Edition.Name} {App.Version}{Services.Edition.Home}";
+        var ignored = new[] { (Models.MediaKind.Video, IgnoredVideo), (Models.MediaKind.Photo, IgnoredPhoto), (Models.MediaKind.Audio, IgnoredAudio) };
+        foreach (var (kind, box) in ignored) box.Text = MainViewModel.IgnoredValuesText(kind);
+        // The lists are applied when the window closes (not on every key press).
         Closing += (_, _) =>
         {
-            if (IgnoredBox.Text != _ignoredAtStart) _vm.IgnoredValuesText = IgnoredBox.Text;
+            foreach (var (kind, box) in ignored)
+                if (box.Text != MainViewModel.IgnoredValuesText(kind)) _vm.SetIgnoredValues(kind, box.Text);
         };
     }
 
@@ -80,6 +81,8 @@ public partial class SettingsWindow : Window
         var dlg = new OpenFolderDialog { Title = "ffmpeg.exe ve ffprobe.exe bulunan klasörü seçin" };
         if (dlg.ShowDialog(this) == true) _vm.SetFfmpegFolder(dlg.FolderName);
     }
+
+    private void Complete_Click(object sender, RoutedEventArgs e) => _vm.ToggleComplete();
 
     private void ChangePin_Click(object sender, RoutedEventArgs e)
     {

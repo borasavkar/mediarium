@@ -1,0 +1,144 @@
+<Window x:Class="Mediarium.ArrangeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Mediarium.ViewModels"
+        Title="Fotoğraf arşivini düzenle" Icon="/Mediarium.ico" Width="1240" Height="760" MinWidth="1000" MinHeight="480"
+        WindowStartupLocation="CenterOwner" Background="{StaticResource Panel}" FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <Style x:Key="Cell" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Style>
+        <Style x:Key="Number" TargetType="TextBlock">
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+        </Style>
+        <Style TargetType="DataGrid">
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+            <Setter Property="HeadersVisibility" Value="Column"/>
+            <Setter Property="GridLinesVisibility" Value="None"/>
+            <Setter Property="Background" Value="{StaticResource Bg}"/>
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="AlternationCount" Value="2"/>
+            <Setter Property="CanUserAddRows" Value="False"/>
+            <Setter Property="CanUserDeleteRows" Value="False"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+        </Style>
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="{StaticResource Panel}"/>
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+        </Style>
+        <Style TargetType="DataGridCell">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="DataGridCell">
+                        <Border Padding="6,0" Background="Transparent">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="DataGridRow">
+            <Setter Property="Background" Value="{StaticResource Bg}"/>
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Style.Triggers>
+                <Trigger Property="ItemsControl.AlternationIndex" Value="1">
+                    <Setter Property="Background" Value="#232428"/>
+                </Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{StaticResource AccentSoft}"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10"
+                       Text="Her klasör için ne yapılacağını seçin; siz &quot;Taşı&quot; demeden hiçbir şey taşınmaz. Albüm (olay): fotoğraflar &quot;2016\Kapadokya&quot; gibi bir klasöre gider. Kişilere göre: &quot;2017\Ayşe&quot;, &quot;2017\Ayşe &amp; Veli&quot;, üç ve daha fazla kişide &quot;2017\Birlikte&quot;. Seçimler klasör adlarına bakılarak hazırlanmış önerilerdir. Bir fotoğrafa kendiniz albüm ya da yıl yazdıysanız o geçerli kalır. Düzenlenmiş bir klasörün (&quot;2025\Tatil&quot;) adını ya da yılını satırında değiştirirseniz içindekiler yeni yerine gider. Video sütunu, fotoğrafı olmayan videolardır; onlar da çekim tarihine ve klasörün seçimine göre taşınır."/>
+            <Border x:Name="SuspectBar" Visibility="Collapsed" Background="{StaticResource Card}" CornerRadius="4" Padding="10,8" Margin="0,0,0,10">
+                <DockPanel>
+                    <Button x:Name="SuspectButton" DockPanel.Dock="Right" Content="Önce adları düzelt…" VerticalAlignment="Center" Margin="12,0,0,0" Click="Suspects_Click"/>
+                    <TextBlock x:Name="SuspectText" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+        </StackPanel>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="CloseButton" Content="Kapat" IsCancel="True"/>
+                <Button x:Name="SomeButton" Content="Seçili klasörleri taşı" Margin="8,0,0,0" Click="Some_Click"
+                        ToolTip="Yalnız listede seçtiğiniz klasörlerin fotoğraf ve videolarını taşır (Ctrl ya da Shift ile birden fazla seçilir)"/>
+                <Button x:Name="AllButton" Content="Hepsini taşı" Style="{StaticResource AccentButton}" Margin="8,0,0,0" Click="All_Click"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="UndoButton" Content="Son düzenlemeyi geri al" Click="Undo_Click"/>
+                <Button x:Name="ListButton" Content="Klasör düzeni…" Margin="8,0,0,0" Click="List_Click"
+                        ToolTip="Şablonu değiştirin ya da yalnızca ana listede görünen fotoğrafları tek tek yerleştirin"/>
+            </StackPanel>
+        </DockPanel>
+        <TextBlock x:Name="UndoInfo" DockPanel.Dock="Bottom" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="Summary" DockPanel.Dock="Bottom" FontWeight="SemiBold" Margin="0,10,0,0" TextWrapping="Wrap"/>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2.7*"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <DataGrid x:Name="Folders" RowHeight="34" SelectionChanged="Folders_SelectionChanged"
+                      EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Şimdiki klasör" Binding="{Binding Title}" Width="1.5*" ElementStyle="{StaticResource Cell}"/>
+                    <DataGridTextColumn Header="Foto" Binding="{Binding Count, StringFormat=N0, ConverterCulture=tr-TR}" Width="60" ElementStyle="{StaticResource Number}"/>
+                    <DataGridTextColumn Header="Video" Binding="{Binding VideoText}" SortMemberPath="Videos.Count" Width="60" ElementStyle="{StaticResource Number}"/>
+                    <DataGridTemplateColumn Header="Ne yapılsın" Width="150" SortMemberPath="UseIndex">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <ComboBox ItemsSource="{x:Static vm:FolderRow.UseNames}" SelectedIndex="{Binding UseIndex, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Ad" Width="1.2*" SortMemberPath="Name">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBox x:Name="Box" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" ToolTip="{Binding NameHint}"/>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding UseIndex}" Value="2"><Setter TargetName="Box" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTemplateColumn Header="Yıl" Width="66" SortMemberPath="Year">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <TextBox x:Name="Box" Text="{Binding Year, UpdateSourceTrigger=PropertyChanged}" MaxLength="4" VerticalAlignment="Center"
+                                         ToolTip="Bütün klasör için yıl. Boşsa her dosyanın kendi tarihi kullanılır."/>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding UseIndex}" Value="1"><Setter TargetName="Box" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                    <DataTrigger Binding="{Binding UseIndex}" Value="2"><Setter TargetName="Box" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="→ Gideceği yer" Binding="{Binding Target}" Width="1.6*" ElementStyle="{StaticResource Cell}"/>
+                </DataGrid.Columns>
+            </DataGrid>
+            <DataGrid x:Name="Targets" Grid.Column="2" RowHeight="24"
+                      EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                <DataGrid.Columns>
+                    <DataGridTextColumn x:Name="TargetHeader" Header="Yeni klasörler" Binding="{Binding Folder}" Width="*" ElementStyle="{StaticResource Cell}"/>
+                    <DataGridTextColumn Header="Dosya" Binding="{Binding Count, StringFormat=N0, ConverterCulture=tr-TR}" Width="66" ElementStyle="{StaticResource Number}"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+    </DockPanel>
+</Window>

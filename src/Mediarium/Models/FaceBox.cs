@@ -43,6 +43,18 @@ public sealed record FaceBox(string Name, double X, double Y, double W, double H
         return union <= 0 ? 0 : inter / union;
     }
 
+    /// <summary>Tells which faces of a photo are not worth asking about: too small to recognise, or of people far in the background.
+    /// The limits come from a real collection: they cover about half of the faces its owner didn't want to name and 1 in 30 of those they named.</summary>
+    /// <param name="all">All faces of the photo: "background" depends on how big the biggest one is.</param>
+    /// <param name="width">The photo's size in pixels; 0 = not known (then nothing is left out).</param>
+    public static Func<FaceBox, bool> FarAway(IEnumerable<FaceBox> all, double width, double height)
+    {
+        if (width <= 0 || height <= 0) return _ => false;
+        double Size(FaceBox b) => Math.Min(b.W * width, b.H * height);
+        double biggest = all.Select(Size).DefaultIfEmpty().Max(), side = Math.Min(width, height);
+        return b => Size(b) is var s && (s < 30 || s < side * 0.025 || (s < biggest * 0.5 && s < side * 0.06));
+    }
+
     // ---------- EXIF orientation ----------
     // A point (u, v) of the stored picture is shown at (X, Y). Orientations 6 and 8 undo each other;
     // the others undo themselves.

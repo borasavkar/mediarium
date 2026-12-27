@@ -124,7 +124,7 @@
             <TextBlock Text="Fotoğrafları arka planda tara; isim verdiğim kişileri diğer fotoğraflarda bul" TextWrapping="Wrap"/>
         </CheckBox>
         <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"
-                   Text="&quot;👤 Yüzler…&quot; penceresinde en az bir kişiye isim verdikten sonra başlar. Çok benzeyen yüzlere isim kendiliğinden eklenir (dosya bilgileri açıksa dosyaya da yazılır); emin olunamayanlar &quot;👤 Kişi önerileri&quot; düğmesinde size sorulur. Tarama bilgisayarda yapılır, fotoğraflar hiçbir yere gönderilmez; işlemcinin en fazla yarısını kullanır."/>
+                   Text="&quot;👤 Yüzler…&quot; penceresinde en az bir kişiye isim verdikten sonra başlar. En az 5 yüzünü doğruladığınız kişiler, çok benzediğinde kendiliğinden eklenir (dosya bilgileri açıksa dosyaya da yazılır); diğerleri &quot;👤 Kişiler&quot; düğmesinde size sorulur. Aynı yerdeki &quot;Kişileri eğit…&quot; ile yanlışları toplu düzeltebilirsiniz. Tarama bilgisayarda yapılır, fotoğraflar hiçbir yere gönderilmez; işlemcinin en fazla yarısını kullanır."/>
 
         <TextBlock Text="Arşiv" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"
@@ -138,6 +138,10 @@
         <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"
                    Text="MP4, M4V, MOV, WMV ile MP3, M4A, FLAC ve WMA dosyalarına Windows'un kendi yöntemiyle yazılır (MP3'te etiketlerin, FLAC'ta puan ve etiketlerin yeri yoktur; onlar yalnızca uygulamada tutulur); Gezgin'de Özellikler &gt; Ayrıntılar'da görünür (grup &quot;Yayımcı&quot;, tür &quot;Tarz&quot; olarak). MKV dosyalarına MKVToolNix ile, dosyanın kendi etiket alanına yazılır; bu alanı okuyan programlar görür. Windows Gezgini bu alanı kendiliğinden okumaz; ücretsiz Icaros eklentisi kuruluysa MKV dosyalarının puanı, sanatçısı, türü ve etiketleri Gezgin'de de görünür (yıldızları Gezgin'den değiştirmek yine de mümkün değildir). Dosyalarda önceden olan bilgiler tarama sırasında okunur (videoların başlığı hariç; şarkıların başlığı, parça numarası ve yılı da okunur)."/>
 
+        <Button Content="{Binding CompleteButton}" HorizontalAlignment="Left" Margin="20,8,0,0" Click="Complete_Click" IsEnabled="{Binding WriteToFiles}"/>
+        <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"
+                   Text="Uygulamada düzenlediğiniz bütün dosyalara bakar, bilgisi eksik ya da farklı olanlara uygulamadakileri yazar. Dosyaların değiştirilme tarihi korunur; önceki bilgiler veri klasöründeki &quot;dosyalardaki-eski-bilgiler.jsonl&quot; dosyasına kaydedilir. Uygulama kapatılırsa sonraki açılışta kaldığı yerden sürer."/>
+        <TextBlock Text="{Binding CompleteText}" Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"/>
         <TextBlock Text="{Binding MkvStatus}" Foreground="{StaticResource Muted}" FontSize="12" Margin="20,4,0,0" TextWrapping="Wrap"/>
         <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="20,2,0,0" TextWrapping="Wrap"
                    Visibility="{Binding UsesBundledMkv, Converter={StaticResource BoolVis}}">
@@ -153,15 +157,31 @@
 
         <TextBlock Text="Dosyalardan gelen bilgilerde gösterilmeyen değerler" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,6" TextWrapping="Wrap"
-                   Text="Her satıra bir değer. Dönüştürücü program adları gibi anlamsız değerler zaten kendiliğinden atlanır. Listeye sol paneldeki bir değere sağ tıklayarak da ekleyebilirsiniz."/>
-        <TextBox x:Name="IgnoredBox" AcceptsReturn="True" Height="70" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+                   Text="Her satıra bir değer. Dönüştürücü program adları gibi anlamsız değerler zaten kendiliğinden atlanır. Listeye sol paneldeki bir değere sağ tıklayarak da ekleyebilirsiniz. Videoların, fotoğrafların ve müziklerin listesi ayrıdır."/>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/>
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="Videolar" FontSize="12" Margin="0,0,0,2"/>
+                <TextBox x:Name="IgnoredVideo" AcceptsReturn="True" Height="70" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="Fotoğraflar" FontSize="12" Margin="0,0,0,2"/>
+                <TextBox x:Name="IgnoredPhoto" AcceptsReturn="True" Height="70" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+            </StackPanel>
+            <StackPanel Grid.Column="4">
+                <TextBlock Text="Müzikler" FontSize="12" Margin="0,0,0,2"/>
+                <TextBox x:Name="IgnoredAudio" AcceptsReturn="True" Height="70" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+            </StackPanel>
+        </Grid>
 
         <TextBlock Text="Sürüm" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock x:Name="VersionText" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
 
         <TextBlock Text="Veriler" FontWeight="SemiBold" Margin="0,18,0,0"/>
         <TextBlock x:Name="DataPath" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
-        <TextBlock Text="Sanatçı, puan ve etiketler bu veritabanında tutulur. Dosyalara yalnızca yukarıdaki seçenek açıksa ve siz bir bilgiyi değiştirdiğinizde yazılır."
+        <TextBlock Text="Sanatçı, kişi, puan ve etiketler bu klasörde tutulur; videoların (videos.db), fotoğrafların (photos.db) ve müziklerin (music.db) veritabanı ayrıdır. Dosyalara yalnızca yukarıdaki seçenek açıksa ve siz bir bilgiyi değiştirdiğinizde yazılır."
                    Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
 
         <Button Content="Kapat" HorizontalAlignment="Right" Margin="0,18,0,0" Style="{StaticResource AccentButton}" IsCancel="True" IsDefault="True"/>

@@ -24,12 +24,22 @@ public partial class FacesWindow : Window
         public float[]? Print;
         /// <summary>Who this unnamed face looks like (null: nobody known).</summary>
         public string? Guess;
+        /// <summary>The user gave or confirmed the name here.</summary>
+        public bool Checked;
+        /// <summary>Found by the app (not drawn by the user): it would be found again, so removing it has to be remembered.</summary>
+        public bool Found;
     }
 
     private readonly List<Face> _faces = new();
     private readonly List<string> _people;
-    private readonly List<(string Name, float[] Print)> _known;
-    private readonly HashSet<string> _removed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Func<Task<FaceMatcher>> _getMatcher;
+    private FaceMatcher? _matcher;
+    private readonly FaceBox? _asked;
+    private readonly double _fullW, _fullH;
+    private int _far; // faces in the background that are left out
+    private readonly Func<FaceBox, float[], FaceMatcher, Func<string, bool>?> _answers;
+    private readonly long _id;
+    private readonly HashSet<string> _removed = new(TextFold.Names);
     private readonly string _path;
     private int _imgW, _imgH;
     private bool _searching = true;
@@ -43,16 +53,28 @@ public partial class FacesWindow : Window
     /// <summary>After "Kaydet": the prints made here, by the saved box (FaceBox.Serialize()).</summary>
     public Dictionary<string, float[]> ResultPrints { get; private set; } = new();
 
-    /// <param name="known">Named faces of other photos, for suggestions.</param>
-    public FacesWindow(MediaItem item, IReadOnlyList<FaceBox> faces, IReadOnlyList<string> people, IEnumerable<(string Name, float[] Print)> known)
+    /// <summary>After "Kaydet": the boxes whose name the user gave or confirmed here (FaceBox.Serialize()); they teach the recognition.</summary>
+    public HashSet<string> ResultChecked { get; private set; } = new();
+    /// <summary>Unnamed faces the user removed: not to be asked about again.</summary>
+    public List<(FaceBox Box, float[] Print)> ResultIgnored { get; } = new();
+
+    /// <param name="matcher">Knows the people named on other photos, for suggestions.</param>
+    /// <param name="asked">The face this photo was opened for: it stands out from the others.</param>
+    /// <param name="answers">What the user has said about this photo's faces before (see MainViewModel.AnswersFor).</param>
+    public FacesWindow(MediaItem item, IReadOnlyList<FaceBox> faces, IReadOnlyList<string> people, Func<Task<FaceMatcher>> matcher,
+        Func<FaceBox, float[], FaceMatcher, Func<string, bool>?> answers, FaceBox? asked = null)
     {
         InitializeComponent();
         _path = item.Path;
         Title = $"Yüzler — {item.FileName}";
         _people = people.ToList();
-        _known = known.ToList();
+        _getMatcher = matcher;
+        _answers = answers;
+        _id = item.Id;
+        _asked = asked;
+        (_fullW, _fullH) = (item.Width, item.Height);
         foreach (var f in faces.Where(f => f.HasName)) _faces.Add(new Face { Box = f, Name = f.Name.Trim() });
-        Suggest.SetField(NameBox, Fields.Artist);
+        Suggest.SetField(NameBox, ViewModels.MainViewModel.PhotoPeople);
         Stage.SizeChanged += (_, _) => { Draw(); PlaceEditor(); };
         Loaded += async (_, _) => await LoadAsync();
     }
@@ -75,13 +97,17 @@ public partial class FacesWindow : Window
         Draw();
         StatusText.Text = "Yüzler aranıyor…";
         var named = _faces.ToList();
+        var matcher = _getMatcher();
         var scan = await FaceAi.ScanAsync(_path, named.Select(f => f.Box).ToList());
+        _matcher = await matcher;
         for (int i = 0; i < named.Count && i < scan.Given.Count; i++) named[i].Print = scan.Given[i].Print;
+        var far = FaceBox.FarAway(scan.Found.Select(f => f.Box), _fullW > 0 ? _fullW : _imgW, _fullH > 0 ? _fullH : _imgH);
         foreach (var f in scan.Found)
         {
             // A face already named here (by Mediarium or another program) is not offered again.
             if (_faces.Any(x => x.Box.Overlap(f.Box) > 0.3)) continue;
-            _faces.Add(new Face { Box = f.Box, Print = f.Print });
+            if (far(f.Box) && !IsAsked(f.Box)) { _far++; continue; }
+            _faces.Add(new Face { Box = f.Box, Print = f.Print, Found = true });
         }
         _searching = false;
         Guess();
@@ -93,25 +119,18 @@ public partial class FacesWindow : Window
     /// Someone already named in this photo is not suggested again (a person is in a photo once).</summary>
     private void Guess()
     {
-        var taken = new HashSet<string>(_faces.Where(f => f.Name.Length > 0).Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
+        var taken = new HashSet<string>(_faces.Where(f => f.Name.Length > 0).Select(f => f.Name), TextFold.Names);
         var guesses = new List<(Face Face, string Name, double Score)>();
         foreach (var f in _faces)
         {
             f.Guess = null;
             if (f.Name.Length > 0 || f.Print == null) continue;
-            string? bestName = null;
-            double bestScore = 0;
-            foreach (var k in _known)
-            {
-                if (taken.Contains(k.Name)) continue;
-                var score = FaceAi.Similarity(k.Print, f.Print);
-                if (score > bestScore) { bestScore = score; bestName = k.Name; }
-            }
-            if (bestName != null && bestScore >= FaceAi.SamePerson) guesses.Add((f, bestName, bestScore));
+            if (_matcher == null || _answers(f.Box, f.Print, _matcher) is not { } no) continue; // ignored
+            if (_matcher.Best(f.Print, _id, n => taken.Contains(n) || no(n)) is { } b) guesses.Add((f, b.Person.Name, b.Score));
         }
         // Two faces in one photo can't both be the same person: the closer one keeps the suggestion.
         foreach (var g in guesses.OrderByDescending(g => g.Score))
-            if (!_faces.Any(f => string.Equals(f.Guess, g.Name, StringComparison.OrdinalIgnoreCase)))
+            if (!_faces.Any(f => TextFold.Same(f.Guess, g.Name)))
                 g.Face.Guess = g.Name;
         var n = _faces.Count(f => f.Guess != null);
         AcceptAllButton.Content = $"Önerileri onayla ({n})";
@@ -126,10 +145,13 @@ public partial class FacesWindow : Window
             ? "Bu fotoğrafta yüz bulunamadı. Yüzün üzerine fareyle kutu çizebilirsiniz."
             : $"{_faces.Count} yüz: {named} isimli, {open} isimsiz" + (guessed > 0 ? $", {guessed} öneri." : ".");
         var withoutBox = _people.Where(p => !_removed.Contains(p) &&
-            !_faces.Any(f => string.Equals(f.Name, p, StringComparison.OrdinalIgnoreCase))).ToList();
+            !_faces.Any(f => TextFold.Same(f.Name, p))).ToList();
         if (withoutBox.Count > 0) text += $"  Kutusu olmayan kişiler: {string.Join(", ", withoutBox)}";
+        if (_far > 0) text += $"  Arka plandaki {_far} küçük yüz gösterilmiyor; birine isim vermek için üzerine kutu çizin.";
         StatusText.Text = text;
     }
+
+    private bool IsAsked(FaceBox b) => _asked != null && _asked.Overlap(b) > 0.5;
 
     private void Changed()
     {
@@ -165,11 +187,14 @@ public partial class FacesWindow : Window
         {
             var r = ToScreen(face.Box);
             var named = face.Name.Length > 0;
+            var asked = IsAsked(face.Box);
+            // The face the photo was opened for is easy to find: thick and bright, the others fainter.
+            var opacity = _asked == null || asked || face == _editing ? 1 : 0.45;
             var rect = new Shapes.Rectangle
             {
                 Width = Math.Max(4, r.Width), Height = Math.Max(4, r.Height),
-                Stroke = named ? accent : found, StrokeThickness = face == _editing ? 3 : 2,
-                StrokeDashArray = named ? null : new DoubleCollection { 4, 3 },
+                Stroke = named ? accent : found, StrokeThickness = asked ? 4 : face == _editing ? 3 : 2, Opacity = opacity,
+                StrokeDashArray = named || asked ? null : new DoubleCollection { 4, 3 },
                 Fill = Brushes.Transparent, Cursor = Cursors.Hand, Tag = face,
                 ToolTip = named ? face.Name : face.Guess != null ? $"{face.Guess} olabilir — tıklayın" : "İsim vermek için tıklayın",
             };
@@ -179,14 +204,14 @@ public partial class FacesWindow : Window
             Boxes.Children.Add(rect);
 
             // Named faces and suggestions get a label; plain unnamed ones don't (in a crowd they would cover other faces).
-            if (!named && face.Guess == null) continue;
+            if (!named && face.Guess == null && !asked) continue;
             var content = new StackPanel { Orientation = Orientation.Horizontal };
             content.Children.Add(new TextBlock
             {
-                Text = named ? face.Name : face.Guess + "?", FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis,
+                Text = (asked ? "➤ " : "") + (named ? face.Name : face.Guess != null ? face.Guess + "?" : "Bu yüz soruldu"), FontSize = asked ? 14 : 12, TextTrimming = TextTrimming.CharacterEllipsis,
                 Foreground = named ? Brushes.White : found, VerticalAlignment = VerticalAlignment.Center,
             });
-            if (!named)
+            if (!named && face.Guess != null)
             {
                 var ok = new Button
                 {
@@ -200,7 +225,7 @@ public partial class FacesWindow : Window
             {
                 Background = new SolidColorBrush(Color.FromArgb(0xCC, 0x11, 0x12, 0x14)), CornerRadius = new CornerRadius(3),
                 Padding = new Thickness(5, 1, 3, 2), Cursor = Cursors.Hand, Tag = face, MaxWidth = Math.Max(150, r.Width * 2),
-                Child = content,
+                Child = content, Opacity = opacity,
             };
             label.MouseLeftButtonDown += Face_MouseDown;
             Canvas.SetLeft(label, r.X);
@@ -220,6 +245,9 @@ public partial class FacesWindow : Window
     private void OpenEditor(Face face)
     {
         _editing = face;
+        var ignore = face is { Found: true, Name: "" };
+        DeleteButton.Content = ignore ? "Yok say" : "Kutuyu sil";
+        DeleteButton.ToolTip = ignore ? "Bu yüz ve başka fotoğraflarda ona çok benzeyenler bir daha önerilmez (\"Kaydet\" deyince geçerli olur)" : null;
         NameBox.Text = face.Name.Length > 0 ? face.Name : face.Guess ?? "";
         Editor.Visibility = Visibility.Visible;
         Draw();
@@ -248,20 +276,22 @@ public partial class FacesWindow : Window
     }
 
     private bool HasOther(Face face, string name) =>
-        _faces.Any(f => f != face && string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+        _faces.Any(f => f != face && TextFold.Same(f.Name, name));
 
-    private void SetName(Face face, string name)
+    /// <param name="check">The user looked at this very face: it teaches the recognition. Not for "accept all".</param>
+    private void SetName(Face face, string name, bool check = true)
     {
         name = name.Replace(";", ",").Trim();
         var old = face.Name;
-        if (old.Length > 0 && !string.Equals(old, name, StringComparison.OrdinalIgnoreCase) && !HasOther(face, old))
+        if (old.Length > 0 && !TextFold.Same(old, name) && !HasOther(face, old))
             _removed.Add(old);
         // One person, one face per photo: the name moves to this face.
         if (name.Length > 0)
-            foreach (var other in _faces.Where(f => f != face && string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)))
+            foreach (var other in _faces.Where(f => f != face && TextFold.Same(f.Name, name)))
                 other.Name = "";
         face.Name = name;
         face.Guess = null;
+        face.Checked = check && name.Length > 0;
         if (name.Length > 0) _removed.Remove(name);
     }
 
@@ -287,7 +317,7 @@ public partial class FacesWindow : Window
     private void AcceptAll_Click(object sender, RoutedEventArgs e)
     {
         if (_editing != null) { _editing = null; Editor.Visibility = Visibility.Collapsed; }
-        foreach (var f in _faces.Where(f => f.Guess != null).ToList()) SetName(f, f.Guess!);
+        foreach (var f in _faces.Where(f => f.Guess != null).ToList()) SetName(f, f.Guess!, check: false);
         Changed();
     }
 
@@ -295,6 +325,7 @@ public partial class FacesWindow : Window
     {
         if (_editing is not { } face) return;
         if (face.Name.Length > 0 && !HasOther(face, face.Name)) _removed.Add(face.Name);
+        if (face is { Found: true, Print: not null, Name: "" }) ResultIgnored.Add((face.Box, face.Print));
         _faces.Remove(face);
         _editing = null;
         Editor.Visibility = Visibility.Collapsed;
@@ -379,11 +410,16 @@ public partial class FacesWindow : Window
         if (_editing != null) ApplyName(); // a name typed but not confirmed still counts
         var named = _faces.Where(f => f.Name.Length > 0).ToList();
         ResultFaces = named.Select(f => f.Box with { Name = f.Name }).ToList();
+        ResultChecked = named.Where(f => f.Checked).Select(f => (f.Box with { Name = f.Name }).Serialize()).ToHashSet();
         ResultPrints = named.Where(f => f.Print != null)
             .ToDictionary(f => (f.Box with { Name = f.Name }).Serialize(), f => f.Print!);
         var people = _people.Where(p => !_removed.Contains(p)).ToList();
         foreach (var f in named)
-            if (!people.Contains(f.Name, StringComparer.OrdinalIgnoreCase)) people.Add(f.Name);
+        {
+            // Already in the list, perhaps in another spelling: the one on the face counts.
+            var at = people.FindIndex(p => TextFold.Same(p, f.Name));
+            if (at < 0) people.Add(f.Name); else people[at] = f.Name;
+        }
         ResultPeople = people;
         DialogResult = true;
     }

@@ -15,6 +15,9 @@ public sealed class FileTags
     /// <summary>Photos only (read): EXIF date taken and camera.</summary>
     public DateTime? Taken;
     public string? Camera;
+    public (double Lat, double Lon)? Position;
+    /// <summary>Photos: the place written in the file ("Çeşme, İzmir"). When writing: null = leave what is there, "" = remove it.</summary>
+    public string? Place;
     public string[] Tags = Array.Empty<string>();
     public int Rating; // 0..5 stars
     /// <summary>Music only (read): track number, year and album artist.</summary>
@@ -73,6 +76,11 @@ public static class FileTagWriter
     private static readonly Guid FmtPhoto = new("14B81DA1-0135-4D31-96D9-6CBFC9671A99");
     private static PropertyKey PeopleNames => new(new Guid("E8309B6E-084C-49B4-B1FC-90A80331B638"), 100); // System.Photo.PeopleNames ("Kişiler"), read-only for Windows: written by PhotoPeople
     private static PropertyKey DateTaken => new(FmtPhoto, 36867);  // System.Photo.DateTaken ("Çekim tarihi")
+    private static PropertyKey DateEncoded => new(new Guid("2E4B640D-5019-46D8-8881-55414CC5CAA0"), 100);  // System.Media.DateEncoded ("Ortam oluşturulma tarihi")
+    private static PropertyKey Latitude => new(new Guid("8727CFFF-4868-4EC6-AD5B-81B98521D1AB"), 100);     // System.GPS.Latitude (degrees, minutes, seconds)
+    private static PropertyKey LatitudeRef => new(new Guid("029C0252-5B86-46C7-ACA0-2769FFC8E3D4"), 100);  // System.GPS.LatitudeRef ("N"/"S")
+    private static PropertyKey Longitude => new(new Guid("C4C4DBB2-B593-466B-BBDA-D03D27D5E43A"), 100);    // System.GPS.Longitude
+    private static PropertyKey LongitudeRef => new(new Guid("33DCF22B-28D5-464C-8035-1EE9EFD25278"), 100); // System.GPS.LongitudeRef ("E"/"W")
     private static PropertyKey CameraMaker => new(FmtPhoto, 271);  // System.Photo.CameraManufacturer
     private static PropertyKey CameraModel => new(FmtPhoto, 272);  // System.Photo.CameraModel
 
@@ -82,11 +90,9 @@ public static class FileTagWriter
     /// <summary>Writes the tags. Throws with a readable message if Windows refuses.</summary>
     public static void Write(string path, FileTags t)
     {
-        var photoPeople = false;
-        if (CheckedPhotoExt.Contains(Path.GetExtension(path))) { WriteChecked(path, t); return; }
-        WriteWithWindows(path, t, ref photoPeople);
-        // People in a JPEG (three standards; skipped when already exactly there).
-        if (photoPeople && PhotoPeople.CanWrite(path)) PhotoPeople.Write(path, t.Artists, t.Faces);
+        var ignored = false;
+        if (CheckedPhotoExt.Contains(Path.GetExtension(path)) || PhotoPeople.CanWrite(path)) WriteChecked(path, t);
+        else WriteWithWindows(path, t, ref ignored);
     }
 
     /// <summary>Name start of the copy a PNG/HEIC is written to (the scanner skips it).</summary>
@@ -96,6 +102,7 @@ public static class FileTagWriter
     /// PNG/HEIC: the tags go into a copy next to the original (same extension, so Windows treats it the same);
     /// the original is replaced only if the copy shows exactly the same picture. Otherwise the original is untouched.
     /// Their people are written as keywords only (these formats have no place Windows or other programs read them from).
+    /// JPEG: the same, with the people in three standards; the picture's own data is then put back exactly as it was.
     /// </summary>
     private static void WriteChecked(string path, FileTags t)
     {
@@ -106,6 +113,11 @@ public static class FileTagWriter
             File.SetAttributes(temp, FileAttributes.Hidden);
             var ignored = false;
             WriteWithWindows(temp, t, ref ignored);
+            if (PhotoPeople.CanWrite(path))
+            {
+                PhotoPeople.Write(temp, t.Artists, t.Faces, t.Place);
+                PhotoPeople.KeepPicture(path, temp);
+            }
             bool same;
             try { same = PhotoPeople.SamePixels(path, temp); }
             catch (Exception ex) { throw new IOException("Fotoğraf yazıldıktan sonra açılıp kontrol edilemedi; fotoğraf değiştirilmedi. " + ex.Message); }
@@ -123,7 +135,7 @@ public static class FileTagWriter
     {
         var iid = typeof(IPropertyStore).GUID;
         int hr = SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, GPS_READWRITE, ref iid, out var store);
-        if (hr != 0) throw new IOException($"Dosya yazmak için açılamadı (0x{hr:X8}). Başka bir programda açık olabilir.");
+        if (hr != 0) throw new IOException($"Dosya yazmak için açılamadı (0x{hr:X8}). Başka bir programda açık olabilir.", hr);
         try
         {
             if (t.Title != null) SetString(store, Title, t.Title); // null = keep the file's own title
@@ -134,7 +146,7 @@ public static class FileTagWriter
                 SetVector(store, Keywords, t.Tags);
                 SetUInt(store, Rating, StarsToWindows(t.Rating));
                 hr = store.Commit();
-                if (hr != 0) throw new IOException($"Windows bilgileri dosyaya kaydedemedi (0x{hr:X8}).");
+                if (hr != 0) throw new IOException($"Windows bilgileri dosyaya kaydedemedi (0x{hr:X8}).", hr);
                 photoPeople = true;
                 return;
             }
@@ -156,7 +168,7 @@ public static class FileTagWriter
                 SetVector(store, Keywords, t.Tags);
             }
             hr = store.Commit();
-            if (hr != 0) throw new IOException($"Windows bilgileri dosyaya kaydedemedi (0x{hr:X8}).");
+            if (hr != 0) throw new IOException($"Windows bilgileri dosyaya kaydedemedi (0x{hr:X8}).", hr);
         }
         finally
         {
@@ -181,6 +193,7 @@ public static class FileTagWriter
                     Tags = GetVector(store, Keywords),
                     Taken = GetFileTime(store, DateTaken),
                     Camera = CameraText(GetString(store, CameraMaker), GetString(store, CameraModel)),
+                    Position = PositionFrom(GetDegrees(store, Latitude), GetString(store, LatitudeRef), GetDegrees(store, Longitude), GetString(store, LongitudeRef)),
                 };
                 p.Rating = StarsFromWindows(GetUInt(store, Rating));
                 // Also people tagged in other programs (MWG regions, IPTC Person In Image).
@@ -189,6 +202,7 @@ public static class FileTagWriter
                     var people = PhotoPeople.Read(path);
                     p.Artists = p.Artists.Concat(people.All).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                     p.Faces = people.Faces.ToArray();
+                    p.Place = people.Place;
                 }
                 catch { /* not a format WIC reads metadata from */ }
                 return p;
@@ -276,6 +290,40 @@ public static class FileTagWriter
         return maker + " " + model;
     }
 
+    /// <summary>Degrees, minutes and seconds as one number (NaN if there is none).</summary>
+    private static double GetDegrees(IPropertyStore s, PropertyKey k)
+    {
+        if (s.GetValue(ref k, out var pv) != 0) return double.NaN;
+        try
+        {
+            if (pv.vt != (VT_VECTOR | VT_R8)) return double.NaN;
+            int n = (int)(uint)pv.p;
+            if (n is < 1 or > 3) return double.NaN;
+            var v = new double[3];
+            Marshal.Copy(pv.p2, v, 0, n);
+            return v[0] + v[1] / 60 + v[2] / 3600;
+        }
+        finally { PropVariantClear(ref pv); }
+    }
+
+    /// <summary>Only a complete, possible position counts (0, 0 is what devices write when they do not know).</summary>
+    private static (double Lat, double Lon)? PositionFrom(double lat, string? ns, double lon, string? ew)
+    {
+        ns = ns?.Trim().ToUpperInvariant(); ew = ew?.Trim().ToUpperInvariant();
+        if (!(lat is >= 0 and <= 90 && lon is >= 0 and <= 180) || (lat == 0 && lon == 0)) return null;
+        if (ns is not ("N" or "S") || ew is not ("E" or "W")) return null;
+        return (ns == "S" ? -lat : lat, ew == "W" ? -lon : lon);
+    }
+
+    /// <summary>When a video was recorded, as its camera or phone wrote it into the file; null if it says nothing (or something impossible).</summary>
+    public static DateTime? Recorded(string path)
+    {
+        var iid = typeof(IPropertyStore).GUID;
+        if (SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, GPS_DEFAULT, ref iid, out var store) != 0) return null;
+        try { return GetFileTime(store, DateEncoded) is { Year: >= 1980 } d && d <= DateTime.UtcNow.AddDays(1) ? d : null; }
+        finally { Marshal.ReleaseComObject(store); }
+    }
+
     private static DateTime? GetFileTime(IPropertyStore s, PropertyKey k)
     {
         if (s.GetValue(ref k, out var pv) != 0) return null;
@@ -291,7 +339,7 @@ public static class FileTagWriter
 
     // ---------- interop ----------
     private const int GPS_DEFAULT = 0, GPS_READWRITE = 2;
-    private const ushort VT_UI4 = 19, VT_LPWSTR = 31, VT_FILETIME = 64, VT_VECTOR = 0x1000;
+    private const ushort VT_R8 = 5, VT_UI4 = 19, VT_LPWSTR = 31, VT_FILETIME = 64, VT_VECTOR = 0x1000;
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     private readonly struct PropertyKey

@@ -26,16 +26,19 @@ public sealed class EditModel : Observable
     {
         0 => "Seçili öğe yok",
         1 => _items[0].FileName,
-        var n => $"{n:N0} öğe seçili",
+        var n => $"{n:N0} öğe seçili · {MediaItem.SizeOf(_items.Sum(m => m.Size))}",
     };
 
-    private string _title = "", _artist = "", _genre = "", _group = "", _album = "", _tags = "", _year = "";
+    private string _title = "", _artist = "", _genre = "", _group = "", _album = "", _tags = "", _year = "", _place = "";
     public string Title { get => _title; set => Set(ref _title, value); }
     public string Artist { get => _artist; set => Set(ref _artist, value); }
     public string Genre { get => _genre; set => Set(ref _genre, value); }
     public string Group { get => _group; set => Set(ref _group, value); }
     public string Album { get => _album; set => Set(ref _album, value); }
     public string Tags { get => _tags; set => Set(ref _tags, value); }
+    /// <summary>Where the photos were taken; the box is there only when every selected file is a photo.</summary>
+    public string Place { get => _place; set => Set(ref _place, value); }
+    public bool OnlyPhotos => _items.Count > 0 && _items.All(m => m.IsPhoto);
     /// <summary>Four digits, or empty for "no year".</summary>
     public string Year { get => _year; set => Set(ref _year, value); }
 
@@ -93,26 +96,28 @@ public sealed class EditModel : Observable
         _album = Common(m => Join(m.Get(Fields.Album)));
         _tags = Common(m => Join(m.Get(Fields.Tag)));
         _year = Common(m => m.YearText);
+        _place = OnlyPhotos ? Common(m => Join(m.Get(Fields.Place))) : "";
         _faces = _items.Count == 1 ? FacesKey(_items[0].Faces) : "";
         ArtistValues = MixedValues(Fields.Artist, _artist);
         GenreValues = MixedValues(Fields.Genre, _genre);
         GroupValues = MixedValues(Fields.Group, _group);
         AlbumValues = MixedValues(Fields.Album, _album);
         TagValues = MixedValues(Fields.Tag, _tags);
+        PlaceValues = MixedValues(Fields.Place, _place);
         _original["title"] = _title; _original[Fields.Artist] = _artist; _original[Fields.Genre] = _genre;
         _original[Fields.Group] = _group; _original[Fields.Album] = _album; _original[Fields.Tag] = _tags;
-        _original[Fields.Year] = _year;
+        _original[Fields.Year] = _year; _original[Fields.Place] = _place;
         _original[Fields.Faces] = _faces;
-        foreach (var n in new[] { nameof(Title), nameof(Artist), nameof(Genre), nameof(Group), nameof(Album), nameof(Tags), nameof(Year),
+        foreach (var n in new[] { nameof(Title), nameof(Artist), nameof(Genre), nameof(Group), nameof(Album), nameof(Tags), nameof(Year), nameof(Place), nameof(OnlyPhotos),
                      nameof(HasItems), nameof(IsSingle), nameof(First), nameof(Caption),
-                     nameof(ArtistValues), nameof(GenreValues), nameof(GroupValues), nameof(AlbumValues), nameof(TagValues) })
+                     nameof(ArtistValues), nameof(GenreValues), nameof(GroupValues), nameof(AlbumValues), nameof(TagValues), nameof(PlaceValues) })
             Notify(n);
     }
 
     public bool IsDirty =>
         _original.Count > 0 && (_title != _original["title"] || _artist != _original[Fields.Artist] ||
         _genre != _original[Fields.Genre] || _group != _original[Fields.Group] || _album != _original[Fields.Album] || _tags != _original[Fields.Tag] ||
-        _year != _original[Fields.Year] || _faces != _original[Fields.Faces]);
+        _year != _original[Fields.Year] || _place != _original[Fields.Place] || _faces != _original[Fields.Faces]);
 
     /// <summary>Writes changed fields into the items. Returns true if anything changed.</summary>
     public bool Apply()
@@ -136,6 +141,7 @@ public sealed class EditModel : Observable
             ApplyField(m, Fields.Group, _group);
             ApplyField(m, Fields.Album, _album);
             ApplyField(m, Fields.Tag, _tags);
+            if (m.IsPhoto) ApplyField(m, Fields.Place, _place);
             if (yearChanged)
             {
                 m.UserFields.Add(Fields.Year);
@@ -189,6 +195,8 @@ public sealed class EditModel : Observable
     public IReadOnlyList<MixedValue> GroupValues { get; private set; } = Array.Empty<MixedValue>();
     public IReadOnlyList<MixedValue> AlbumValues { get; private set; } = Array.Empty<MixedValue>();
     public IReadOnlyList<MixedValue> TagValues { get; private set; } = Array.Empty<MixedValue>();
+
+    public IReadOnlyList<MixedValue> PlaceValues { get; private set; } = Array.Empty<MixedValue>();
 
     private IReadOnlyList<MixedValue> MixedValues(string field, string shown)
     {

@@ -14,12 +14,15 @@ public sealed record ScanResult(int Total, int Added, int Changed, int Missing, 
     public int Songs { get; init; }
     /// <summary>Cover pictures found (front.jpg, cover.jpg…), used for the videos next to them.</summary>
     public int Covers { get; init; }
+    /// <summary>Photos changed by another program (cropped, turned…): their faces may be somewhere else now.</summary>
+    public IReadOnlyList<MediaItem> EditedPhotos { get; init; } = Array.Empty<MediaItem>();
 
     /// <summary>Adds up the results of several library folders.</summary>
     public ScanResult Merge(ScanResult o) => new(Total + o.Total, Added + o.Added, Changed + o.Changed, Missing + o.Missing,
         Relinked + o.Relinked, Shortcuts + o.Shortcuts, Links.Concat(o.Links).ToList(), Dirty.Concat(o.Dirty).ToList())
     {
         Restored = Restored + o.Restored, Videos = Videos + o.Videos, Photos = Photos + o.Photos, Songs = Songs + o.Songs, Covers = Covers + o.Covers,
+        EditedPhotos = EditedPhotos.Concat(o.EditedPhotos).ToList(),
     };
 }
 
@@ -102,6 +105,7 @@ public static class LibraryScanner
         int added = 0, changed = 0, relinked = 0, shortcutHits = 0, restored = 0;
 
         progress?.Report($"{media.Count:N0} dosya işleniyor…");
+        var edited = new List<MediaItem>();
         foreach (var fi in media)
         {
             ct.ThrowIfCancellationRequested();
@@ -116,6 +120,7 @@ public static class LibraryScanner
                     item.Size = fi.Length; item.Modified = mtime; item.ThumbState = 0; item.Duration = 0;
                     item.TagsRead = false; // the file changed: read its own tags again
                     changed++;
+                    if (item.IsPhoto) edited.Add(item);
                 }
             }
             else if (missingByKey.Remove((fi.Name.ToLowerInvariant(), fi.Length), out var moved)
@@ -153,8 +158,8 @@ public static class LibraryScanner
             var rel = Path.GetRelativePath(root, fi.DirectoryName!);
             item.RelativeDir = rel == "." ? "" : rel;
 
-            item.Segments.Clear();
-            AddSegments(item, item.RelativeDir, false);
+            var segments = new List<FolderSegment>();
+            AddSegments(segments, item.RelativeDir, false);
             if (linkDirs.TryGetValue(fi.FullName, out var dirs))
             {
                 shortcutHits++;
@@ -162,9 +167,10 @@ public static class LibraryScanner
                 {
                     var r = Path.GetRelativePath(root, d);
                     if (r.StartsWith("..")) continue;
-                    AddSegments(item, r == "." ? "" : r, true);
+                    AddSegments(segments, r == "." ? "" : r, true);
                 }
             }
+            item.Segments = segments;
             item.CoverPath = item.Kind != MediaKind.Photo && covers.TryGetValue(fi.DirectoryName!, out var cover) ? cover : null;
             FolderRoles.Apply(item, roles);
             found.Add(item);
@@ -188,6 +194,7 @@ public static class LibraryScanner
             Photos = media.Count(f => PhotoExt.Contains(f.Extension)),
             Songs = media.Count(f => AudioExt.Contains(f.Extension)),
             Covers = covers.Count,
+            EditedPhotos = edited,
         };
     }
 
@@ -202,15 +209,15 @@ public static class LibraryScanner
         string.Join("|", m.Path, m.Size, m.Modified.Ticks, m.Added.Ticks, m.Missing, m.FileName, m.RelativeDir,
             string.Join("/", m.Segments.Select(s => $"{s.Name}:{s.Depth}:{s.ViaShortcut}")));
 
-    private static void AddSegments(MediaItem item, string relDir, bool viaShortcut)
+    private static void AddSegments(List<FolderSegment> segments, string relDir, bool viaShortcut)
     {
         if (relDir.Length == 0) return;
         var parts = relDir.Split('\\', StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i < parts.Length; i++)
         {
             var seg = new FolderSegment(parts[i], i + 1, viaShortcut);
-            if (!item.Segments.Any(s => s.Name.Equals(seg.Name, StringComparison.OrdinalIgnoreCase) && s.Depth == seg.Depth))
-                item.Segments.Add(seg);
+            if (!segments.Any(s => s.Name.Equals(seg.Name, StringComparison.OrdinalIgnoreCase) && s.Depth == seg.Depth))
+                segments.Add(seg);
         }
     }
 }

@@ -12,8 +12,8 @@ namespace Mediarium.Services;
 /// <item>IPTC Extension "Person In Image" — Adobe Bridge, Photo Mechanic, other photo managers</item>
 /// </list>
 /// Windows' property system treats these as read-only, so the XMP is written with WIC. The compressed
-/// picture is copied as-is (no re-compression): the new file is written next to the original, its pixels
-/// are compared with the original's, and the original is only replaced when they are identical.
+/// picture is taken over from the original byte for byte (<see cref="KeepPicture"/>); FileTagWriter does all of it on a
+/// copy, compares the pixels with the original's, and only replaces the original when they are identical.
 /// </summary>
 public static class PhotoPeople
 {
@@ -27,7 +27,13 @@ public static class PhotoPeople
     private const string Dim = @"http\:\/\/ns.adobe.com\/xap\/1.0\/sType\/Dimensions#";
     private const string Iptc = @"http\:\/\/iptc.org\/std\/Iptc4xmpExt\/2008-02-29\/";
 
-    public sealed record People(List<string> Microsoft, List<string> Mwg, List<string> Iptc, List<FaceBox> Faces)
+    // Where the picture was taken, in words: the fields Lightroom, Bridge and other programs show as city, state and country.
+    private const string Photoshop = @"/xmp/http\:\/\/ns.adobe.com\/photoshop\/1.0\/:";
+    private const string Sublocation = @"/xmp/http\:\/\/iptc.org\/std\/Iptc4xmpCore\/1.0\/xmlns\/:Location";
+    private const string OldIptc = "/app13/irb/8bimiptc/iptc/"; // the same fields in older JPEG files
+    private static readonly string[] OldPlaceFields = { "Sub-location", "City", @"Province\/State", @"Country\/Primary Location Name" };
+
+    public sealed record People(List<string> Microsoft, List<string> Mwg, List<string> Iptc, List<FaceBox> Faces, string? Place)
     {
         /// <summary>Everyone named in any of the three places, once.</summary>
         public List<string> All => Microsoft.Concat(Mwg).Concat(Iptc)
@@ -45,7 +51,37 @@ public static class PhotoPeople
             List(meta, MpRegions, "/MPReg:PersonDisplayName"),
             List(meta, $"/xmp/{Mwg}:Regions/{Mwg}:RegionList", $"/{Mwg}:Name"),
             List(meta, $"/xmp/{Iptc}:PersonInImage", ""),
-            ReadFaces(meta, Orientation(meta)));
+            ReadFaces(meta, Orientation(meta)),
+            ReadPlace(meta));
+    }
+
+    private static string? ReadPlace(BitmapMetadata? meta)
+    {
+        if (meta == null) return null;
+        string Get(string q) { try { return (meta.GetQuery(q) as string)?.Trim() ?? ""; } catch { return ""; } }
+        static string Join(params string[] parts) => string.Join(", ", parts.Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
+        static string Country(string c, string state) => state.Length > 0 && Places.IsProvince(state) ? "" : c; // "Çeşme, İzmir", not "…, Türkiye"
+        var state = Get(Photoshop + "State");
+        var text = Join(Get(Sublocation), Get(Photoshop + "City"), state, Country(Get(Photoshop + "Country"), state));
+        if (text.Length == 0)
+        {
+            var old = OldPlaceFields.Select(f => Get(OldIptc + f)).ToArray();
+            text = Join(old[0], old[1], old[2], Country(old[3], old[2]));
+        }
+        return text.Length > 0 ? text.Replace(';', ',') : null; // ';' separates values in the app
+    }
+
+    /// <summary>"Çeşme, İzmir": city and province; "Roma, İtalya": city and country; anything else typed goes to the city.</summary>
+    private static void WritePlace(BitmapMetadata meta, string place)
+    {
+        foreach (var q in new[] { Sublocation, Photoshop + "City", Photoshop + "State", Photoshop + "Country" }.Concat(OldPlaceFields.Select(f => OldIptc + f)))
+            Remove(meta, q);
+        if (place.Length == 0) return;
+        var at = place.IndexOf(", ", StringComparison.Ordinal);
+        var rest = at > 0 ? place[(at + 2)..].Trim() : "";
+        meta.SetQuery(Photoshop + "City", rest.Length > 0 ? place[..at].Trim() : place);
+        if (Places.IsProvince(rest)) { meta.SetQuery(Photoshop + "State", rest); meta.SetQuery(Photoshop + "Country", "Türkiye"); }
+        else if (rest.Length > 0) meta.SetQuery(Photoshop + "Country", rest);
     }
 
     /// <summary>EXIF orientation (1 = upright).</summary>
@@ -108,8 +144,10 @@ public static class PhotoPeople
     /// <summary>
     /// Writes the names to all three places, unless they are already exactly there. A person with a face box
     /// gets that box (one region per box); a person without one gets a region covering the whole picture.
+    /// The place is written in the same go (null = leave what the file has, "" = remove it).
     /// </summary>
-    public static void Write(string path, IReadOnlyList<string> names, IReadOnlyList<FaceBox>? faces = null)
+    /// <remarks>For a working copy only: the picture itself may suffer, see <see cref="KeepPicture"/>.</remarks>
+    public static void Write(string path, IReadOnlyList<string> names, IReadOnlyList<FaceBox>? faces = null, string? place = null)
     {
         // One region per named box of someone in the list, then one for each person without a box.
         var boxed = (faces ?? Array.Empty<FaceBox>())
@@ -124,7 +162,7 @@ public static class PhotoPeople
         bool Same(List<string> l, IReadOnlyList<string> want) => l.SequenceEqual(want, StringComparer.Ordinal);
         static bool Close(FaceBox a, FaceBox b) => a.Name == b.Name &&
             Math.Abs(a.X - b.X) < 1e-4 && Math.Abs(a.Y - b.Y) < 1e-4 && Math.Abs(a.W - b.W) < 1e-4 && Math.Abs(a.H - b.H) < 1e-4;
-        if (Same(current.Microsoft, regionNames) && Same(current.Mwg, regionNames) && Same(current.Iptc, names) &&
+        if ((place == null || place == (current.Place ?? "")) && Same(current.Microsoft, regionNames) && Same(current.Mwg, regionNames) && Same(current.Iptc, names) &&
             current.Faces.Count == boxed.Count && current.Faces.Zip(boxed).All(p => Close(p.First, p.Second))) return;
 
         var temp = path + ".mediarium-tmp";
@@ -176,14 +214,13 @@ public static class PhotoPeople
                 for (int i = 0; i < names.Count; i++)
                     meta.SetQuery($"/xmp/<xmpbag>{Iptc}:PersonInImage/{{ulong={i}}}", names[i]);
 
+                if (place != null) WritePlace(meta, place);
+
                 var encoder = new JpegBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(frame, frame.Thumbnail, meta, frame.ColorContexts));
                 using var output = File.Create(temp);
                 encoder.Save(output);
             }
-
-            if (!SamePixels(path, temp))
-                throw new IOException("Kişiler fotoğrafın kalitesine dokunmadan yazılamadı; fotoğraf değiştirilmedi.");
 
             // Swap in the new file; keeps the original's creation date and attributes.
             File.Replace(temp, path, null);
@@ -191,6 +228,99 @@ public static class PhotoPeople
         finally
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+        }
+    }
+
+    /// <summary>
+    /// Gives the written copy everything of the original except its EXIF, XMP and IPTC parts: the compressed picture byte for byte,
+    /// and what follows it. Windows leaves that out, or compresses the picture again: iPhones keep the HDR brightness and depth
+    /// pictures there, other phones a short film. Throws if one of the files isn't built as expected.
+    /// </summary>
+    internal static void KeepPicture(string original, string written)
+    {
+        byte[] a = File.ReadAllBytes(original), n = File.ReadAllBytes(written);
+        List<Part> old = Parts(a), now = Parts(n);
+        int wasAt = old[^1].Start;
+        var kept = old.Where(p => !IsInfo(a, p)).ToList();
+        var output = new MemoryStream(a.Length + 65536);
+        output.Write(a, 0, 2);
+        foreach (var p in kept.Where(p => p.Type == 0xE0)) output.Write(a, p.Start, p.End - p.Start); // JFIF comes first
+        foreach (var p in now.Where(p => IsInfo(n, p))) output.Write(n, p.Start, p.End - p.Start);
+        int list = -1, listWas = 0;
+        foreach (var p in kept.Where(p => p.Type != 0xE0))
+        {
+            if (p.Type == 0xE2 && Starts(a, p, "MPF\0")) { list = (int)output.Length + 8; listWas = p.Start + 8; }
+            if (p.Type == 0xDA)
+            {
+                var moved = (int)output.Length - wasAt;
+                output.Write(a, p.Start, p.End - p.Start);
+                if (list > 0) MovePictures(output.GetBuffer().AsSpan(list, listWas < wasAt ? wasAt - listWas : 0), moved, listWas - list + moved, wasAt - listWas);
+            }
+            else output.Write(a, p.Start, p.End - p.Start);
+        }
+        using var file = new FileStream(written, FileMode.Truncate, FileAccess.Write);
+        output.WriteTo(file);
+    }
+
+    private readonly record struct Part(byte Type, int Start, int End);
+
+    /// <summary>A JPEG is a row of marked parts (FF, type, length, data) up to "start of scan" (DA), where the picture itself begins.
+    /// That and all that follows is the last part.</summary>
+    private static List<Part> Parts(byte[] b)
+    {
+        var parts = new List<Part>();
+        if (b.Length > 4 && b[0] == 0xFF && b[1] == 0xD8)
+            for (int i = 2; i + 4 <= b.Length && b[i] == 0xFF;)
+            {
+                if (b[i + 1] == 0xFF) { i++; continue; } // padding
+                if (b[i + 1] == 0xDA) { parts.Add(new(0xDA, i, b.Length)); return parts; }
+                var end = i + 2 + (b[i + 2] << 8 | b[i + 3]);
+                if (end > b.Length) break;
+                parts.Add(new(b[i + 1], i, end));
+                i = end;
+            }
+        throw new IOException("Fotoğrafın yapısı bozuk; fotoğraf değiştirilmedi.");
+    }
+
+    private static bool Starts(byte[] b, Part p, string text) =>
+        p.End - p.Start >= 4 + text.Length && b.AsSpan(p.Start + 4, text.Length).SequenceEqual(System.Text.Encoding.ASCII.GetBytes(text));
+
+    private static bool IsInfo(byte[] b, Part p) => p.Type == 0xED && Starts(b, p, "Photoshop 3.0")
+        || p.Type == 0xE1 && (Starts(b, p, "Exif\0") || Starts(b, p, "http://ns.adobe.com/xap/1.0/\0"));
+
+    /// <summary>The list of extra pictures (MPF) says how far each is from the list itself: corrected when that has changed.</summary>
+    /// <param name="list">The list, up to where the parts before the picture end.</param>
+    /// <param name="grown">How much longer the first picture has become.</param>
+    /// <param name="further">How much further the extra pictures are from the list.</param>
+    /// <param name="pictureAt">Where, counted from the list, the first picture's data began: extra pictures come after it.</param>
+    private static void MovePictures(Span<byte> list, int grown, int further, int pictureAt)
+    {
+        if (list.Length < 8) return;
+        bool little = list[0] == 'I';
+        static uint Get(Span<byte> s, int at, bool little) => little
+            ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(s[at..]) : System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(s[at..]);
+        static void Add(Span<byte> s, int at, int by, bool little)
+        {
+            var v = (uint)(Get(s, at, little) + by);
+            if (little) System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(s[at..], v); else System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(s[at..], v);
+        }
+        static int Short(Span<byte> s, int at, bool little) => little ? s[at] | s[at + 1] << 8 : s[at] << 8 | s[at + 1];
+
+        long dir = Get(list, 4, little);
+        if (dir + 2 > list.Length) return;
+        int count = Short(list, (int)dir, little);
+        for (int k = 0; k < count && dir + 2 + 12 * (k + 1) <= list.Length; k++)
+        {
+            int entry = (int)dir + 2 + 12 * k;
+            if (Short(list, entry, little) != 0xB002) continue;
+            long bytes = Get(list, entry + 4, little), at = Get(list, entry + 8, little);
+            if (at + bytes > list.Length) return;
+            for (int x = 0; x < bytes / 16; x++)
+            {
+                int e = (int)at + 16 * x;
+                if (x == 0) Add(list, e + 4, grown, little);
+                else if (Get(list, e + 8, little) > pictureAt) Add(list, e + 8, further, little);
+            }
         }
     }
 
@@ -204,7 +334,8 @@ public static class PhotoPeople
     {
         static (int w, int h, byte[] px) Load(string p)
         {
-            var d = BitmapDecoder.Create(new Uri(p), BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
+            // Without IgnoreImageCache a file that has just been rewritten would be shown as it was before.
+            var d = BitmapDecoder.Create(new Uri(p), BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile | BitmapCreateOptions.IgnoreImageCache,
                 BitmapCacheOption.OnLoad);
             var f = d.Frames[0];
             var stride = (f.PixelWidth * f.Format.BitsPerPixel + 7) / 8;

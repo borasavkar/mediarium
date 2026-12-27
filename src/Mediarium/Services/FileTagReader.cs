@@ -24,8 +24,9 @@ public static class FileTagReader
         }
         catch { return false; }
 
-        m.FileValues.Clear();
-        m.FileRating = 0;
+        // Put in place all at once at the end: the list may be reading the old values right now.
+        var values = new Dictionary<string, List<string>>();
+        var rating = 0;
         if (t != null)
         {
             // Music: the file's own values replace the folder's, so they are all kept (even one equal to a folder name).
@@ -33,34 +34,44 @@ public static class FileTagReader
                 : new HashSet<string>(m.Segments.Select(s => FolderRoles.CleanName(s.Name)), StringComparer.OrdinalIgnoreCase);
             // A song without an artist of its own: the album artist.
             var artists = m.IsAudio && t.Artists.Length == 0 ? t.AlbumArtists : t.Artists;
-            Put(m, Fields.Artist, artists, folders);
-            Put(m, Fields.Genre, t.Genres, folders);
-            Put(m, Fields.Group, string.IsNullOrWhiteSpace(t.Group) ? Array.Empty<string>() : t.Group!.Split(';'), folders);
-            // Photos: people and album are also stored as keywords (for other programs); they are not real tags here.
+            Put(values, Fields.Artist, artists, folders);
+            Put(values, Fields.Genre, t.Genres, folders);
+            Put(values, Fields.Group, string.IsNullOrWhiteSpace(t.Group) ? Array.Empty<string>() : t.Group!.Split(';'), folders);
+            m.Position = t.Position;
+            // The place written in the file, otherwise the one its position is in.
+            var near = t.Position is { } p ? Places.NameOf(p.Lat, p.Lon) : null;
+            if (m.IsPhoto && (t.Place ?? near) is { Length: > 0 } place) values[Fields.Place] = new() { place };
+            // The place that is written as a keyword too (see MediaItem.PlaceIsOwn).
+            var ownPlace = m.UserFields.Contains(Fields.Place) ? m.Get(Fields.Place)
+                : t.Place != null && !string.Equals(t.Place, near, StringComparison.OrdinalIgnoreCase) ? new[] { t.Place } : Array.Empty<string>();
+            // Photos: people, album and place are also stored as keywords (for other programs); they are not real tags here.
             // PNG/HEIC keep their people only as keywords, so the app's own people for the photo count too.
             var tags = m.IsPhoto
                 ? t.Tags.Where(k => !t.Artists.Contains(k, StringComparer.OrdinalIgnoreCase)
                                     && !m.Get(Fields.Artist).Contains(k, StringComparer.OrdinalIgnoreCase)
-                                    && !m.Get(Fields.Album).Contains(k, StringComparer.OrdinalIgnoreCase)).ToArray()
+                                    && !m.Get(Fields.Album).Contains(k, StringComparer.OrdinalIgnoreCase)
+                                    && !ownPlace.Contains(k, StringComparer.OrdinalIgnoreCase)).ToArray()
                 : t.Tags;
-            Put(m, Fields.Tag, tags, folders);
-            Put(m, Fields.Album, string.IsNullOrWhiteSpace(t.Album) ? Array.Empty<string>() : t.Album!.Split(';'), folders);
-            m.FileRating = Math.Clamp(t.Rating, 0, 5);
+            Put(values, Fields.Tag, tags, folders);
+            Put(values, Fields.Album, string.IsNullOrWhiteSpace(t.Album) ? Array.Empty<string>() : t.Album!.Split(';'), folders);
+            rating = Math.Clamp(t.Rating, 0, 5);
             m.Taken = t.Taken;
             m.Camera = t.Camera;
-            if (t.Faces.Length > 0) m.FileValues[Fields.Faces] = t.Faces.Select(f => f.Serialize()).ToList();
+            if (t.Faces.Length > 0) values[Fields.Faces] = t.Faces.Select(f => f.Serialize()).ToList();
             if (m.IsAudio)
             {
-                if (!string.IsNullOrWhiteSpace(t.Title) && !IsJunk(t.Title.Trim())) m.FileValues[Fields.FileTitle] = new() { t.Title.Trim() };
-                if (t.Track > 0) m.FileValues[Fields.Track] = new() { t.Track.ToString(CultureInfo.InvariantCulture) };
-                if (t.Year is > 0 and < 10000) m.FileValues[Fields.Year] = new() { t.Year.ToString(CultureInfo.InvariantCulture) };
+                if (!string.IsNullOrWhiteSpace(t.Title) && !IsJunk(t.Title.Trim())) values[Fields.FileTitle] = new() { t.Title.Trim() };
+                if (t.Track > 0) values[Fields.Track] = new() { t.Track.ToString(CultureInfo.InvariantCulture) };
+                if (t.Year is > 0 and < 10000) values[Fields.Year] = new() { t.Year.ToString(CultureInfo.InvariantCulture) };
             }
         }
+        m.FileValues.Replace(values);
+        m.FileRating = rating;
         m.TagsRead = true;
         return true;
     }
 
-    private static void Put(MediaItem m, string field, IEnumerable<string> values, HashSet<string> folders)
+    private static void Put(Dictionary<string, List<string>> into, string field, IEnumerable<string> values, HashSet<string> folders)
     {
         var list = new List<string>();
         foreach (var raw in values)
@@ -70,7 +81,7 @@ public static class FileTagReader
             if (IsJunk(v) || folders.Contains(v) || list.Contains(v, StringComparer.OrdinalIgnoreCase)) continue;
             list.Add(v);
         }
-        if (list.Count > 0) m.FileValues[field] = list;
+        if (list.Count > 0) into[field] = list;
     }
 
     /// <summary>Values that are clearly not artist/genre/tag names: empty, punctuation only, software or website names.</summary>
@@ -82,7 +93,7 @@ public static class FileTagReader
         return junk.Any(l.Contains);
     }
 
-    private static FileTags ReadWithFfprobe(string path, string ffprobe, bool audio)
+    internal static FileTags ReadWithFfprobe(string path, string ffprobe, bool audio)
     {
         var psi = new ProcessStartInfo(ffprobe)
         {

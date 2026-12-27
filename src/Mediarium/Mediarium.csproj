@@ -11,7 +11,7 @@
     <AssemblyName>Mediarium</AssemblyName>
     <RootNamespace>Mediarium</RootNamespace>
     <Product>Mediarium</Product>
-    <Version>0.6.0</Version>
+    <Version>0.6.0.9</Version>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationIcon>Mediarium.ico</ApplicationIcon>
@@ -38,6 +38,11 @@
   <!-- Face finding (YuNet, MIT) and face prints (SFace, Apache 2.0), run with ONNX Runtime; see Tools\FaceModels -->
   <ItemGroup>
     <EmbeddedResource Include="Tools\FaceModels\*.onnx;Tools\FaceModels\*.txt" LogicalName="facemodels/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Place names for photos' GPS positions (GeoNames, CC BY 4.0), made by tools\places.py; see Tools\Places -->
+  <ItemGroup>
+    <EmbeddedResource Include="Tools\Places\*.*" LogicalName="places/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using Mediarium.Models;
 using Mediarium.Services;
 using Mediarium.ViewModels;
 
@@ -43,7 +44,13 @@ public partial class PeopleWindow : Window
     private List<PersonSuggestion> Tab => AutoTab ? _vm.AutoAdded : _vm.Suggestions;
     private string? Person => (PersonFilter.SelectedItem as PersonEntry)?.Name;
     private List<PersonSuggestion> Current =>
-        Person is { } p ? Tab.Where(s => string.Equals(s.Name, p, StringComparison.OrdinalIgnoreCase)).ToList() : Tab;
+        Person is { } p ? Tab.Where(s => TextFold.Same(s.Name, p)).ToList() : Tab;
+
+    private void Train_Click(object sender, RoutedEventArgs e)
+    {
+        _vm.PrepareTraining();
+        new TrainWindow(_vm, _openFaces) { Owner = this }.ShowDialog();
+    }
 
     private void Show_()
     {
@@ -52,14 +59,14 @@ public partial class PeopleWindow : Window
 
         // The people in this tab, with how many faces each; the chosen one stays chosen while it has any.
         var keep = Person;
-        var people = Tab.GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+        var people = Tab.GroupBy(s => s.Name, TextFold.Names)
             .Select(g => new PersonEntry(g.Key, g.Count())).OrderBy(e => e.Name!, NaturalComparer.Instance).ToList();
         _filling = true;
         PersonFilter.Items.Clear();
         PersonFilter.Items.Add(new PersonEntry(null, Tab.Count));
         foreach (var e in people) PersonFilter.Items.Add(e);
         PersonFilter.SelectedItem = PersonFilter.Items.OfType<PersonEntry>()
-            .FirstOrDefault(e => keep != null && string.Equals(e.Name, keep, StringComparison.OrdinalIgnoreCase)) ?? PersonFilter.Items[0];
+            .FirstOrDefault(e => keep != null && TextFold.Same(e.Name, keep)) ?? PersonFilter.Items[0];
         _filling = false;
 
         var list = Current;
@@ -138,12 +145,25 @@ public partial class PeopleWindow : Window
 
     private void Yes_Click(object sender, RoutedEventArgs e)
     {
-        if (Of(sender) is { } s) _vm.AcceptSuggestions(new[] { s });
+        if (Of(sender) is { } s) _vm.AcceptSuggestions(new[] { s }, teach: true);
     }
 
     private void No_Click(object sender, RoutedEventArgs e)
     {
         if (Of(sender) is { } s) _vm.RejectSuggestions(new[] { s });
+    }
+
+    private void Ignore_Click(object sender, RoutedEventArgs e)
+    {
+        if (Of(sender) is { } s) _vm.IgnoreFaces(new[] { s }, compare: true);
+    }
+
+    private void Other_Click(object sender, RoutedEventArgs e)
+    {
+        if (Of(sender) is not { } s || NamePrompt.Ask(this, "Bu yüz kimin? İsim fotoğrafa eklenir ve dosyaya da yazılır.", null) is not { } name) return;
+        if (_vm.CorrectSuggestion(s, name)) return;
+        if (ConfirmWindow.Ask(this, "Kişiler", $"Bu fotoğrafta başka bir yüzde zaten \"{name}\" adı var. Fotoğrafı açıp yüzlere birlikte bakmak ister misiniz?", "Fotoğrafı aç"))
+            _openFaces(s);
     }
 
     private void AllYes_Click(object sender, RoutedEventArgs e)
@@ -152,7 +172,7 @@ public partial class PeopleWindow : Window
         var whose = Person is { } p ? $"{p} için " : "";
         var text = AutoTab
             ? $"{whose}otomatik eklenen {list.Count:N0} yüzün hepsi doğru olarak işaretlensin mi?"
-            : $"{whose}{list.Count:N0} önerinin hepsi kabul edilsin mi? İsimler fotoğraflara eklenir ve dosyalara yazılır.";
-        if (ConfirmWindow.Ask(this, "Kişi önerileri", text, "Evet")) _vm.AcceptSuggestions(list);
+            : $"{whose}{list.Count:N0} önerinin hepsi kabul edilsin mi? İsimler fotoğraflara eklenir ve dosyalara yazılır. Toplu onaylananlar tanımaya örnek olmaz.";
+        if (ConfirmWindow.Ask(this, "Kişiler", text, "Evet")) _vm.AcceptSuggestions(list, teach: false);
     }
 }

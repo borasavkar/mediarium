@@ -18,9 +18,10 @@ public partial class MainWindow : Window
     {
         FocusSearchCommand = new RelayCommand(() => { SearchBox.Focus(); SearchBox.SelectAll(); });
         InitializeComponent();
-        Title = $"Mediarium {App.Version}";
+        Title = $"{Edition.Name} {App.Version}";
         DataContext = _vm;
         Suggest.Provider = _vm.KnownValues;
+        Suggest.MoreProvider = _vm.MoreValues;
         // Stars clicked in the list/grid rate that video; the details panel's stars rate the whole selection.
         AddHandler(StarRating.RateRequestedEvent, new EventHandler<RateRequestedEventArgs>((_, e) =>
         {
@@ -31,6 +32,7 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName is nameof(MainViewModel.Items) or nameof(MainViewModel.IsGridView)) { SwapItems(); ShowSortArrow(); }
             if (e.PropertyName == nameof(MainViewModel.Kind)) ShowColumnsForKind();
+            if (e.PropertyName == nameof(MainViewModel.CurrentDimension)) CheckCurrentTab();
             if (e.PropertyName == nameof(MainViewModel.FolderHits)) ShowFolderHits();
         };
         Loaded += async (_, _) =>
@@ -49,7 +51,11 @@ public partial class MainWindow : Window
             }
             if (!added && !_vm.HasLibrary) ChooseLibrary_Click(this, new RoutedEventArgs());
         };
-        Closed += (_, _) => _vm.Dispose();
+        Closed += (_, _) =>
+        {
+            foreach (var w in Application.Current.Windows.OfType<SimilarWindow>().ToList()) w.Close();
+            _vm.Dispose();
+        };
         // A popup does not follow the window by itself.
         LocationChanged += (_, _) => FolderPopup.IsOpen = false;
         SizeChanged += (_, _) => FolderPopup.IsOpen = false;
@@ -66,7 +72,7 @@ public partial class MainWindow : Window
             bool show = (c.SortMemberPath) switch
             {
                 "Çözünürlük" => all || k is MainViewModel.KindFilter.Video or MainViewModel.KindFilter.Photo,
-                "Çekim tarihi" or "Makine" => all || k == MainViewModel.KindFilter.Photo,
+                "Çekim tarihi" or "Yer" or "Makine" => all || k == MainViewModel.KindFilter.Photo,
                 "Parça" => all || k == MainViewModel.KindFilter.Audio,
                 "Yıl" => true, // every kind can have a year (typed, from a song, or when a photo was taken)
                 "Süre" => k != MainViewModel.KindFilter.Photo,
@@ -107,8 +113,45 @@ public partial class MainWindow : Window
         vm.AddLibraryRoot(dlg.FolderName, kind);
     }
 
-    private void Organize_Click(object sender, RoutedEventArgs e) =>
-        new OrganizeWindow(_vm, _vm.VisibleItems, "Listede görünen") { Owner = this }.ShowDialog();
+    private void Organize_Click(object sender, RoutedEventArgs e)
+    {
+        // Photos: the whole archive, folder by folder. Videos and music (and "Hepsi"): the files in the list.
+        if (_vm.Kind == MainViewModel.KindFilter.Photo && _vm.PhotoRoots.Count > 0)
+            new ArrangeWindow(_vm, OpenSuggestion) { Owner = this }.ShowDialog();
+        else new OrganizeWindow(_vm, _vm.VisibleItems, "Listede görünen") { Owner = this }.ShowDialog();
+    }
+
+    private void Alike_Click(object sender, RoutedEventArgs e)
+    {
+        AlikeButton.ContextMenu!.PlacementTarget = AlikeButton;
+        AlikeButton.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        AlikeButton.ContextMenu.IsOpen = true;
+    }
+
+    private void AlikeVideos_Click(object sender, RoutedEventArgs e) => ShowAlike(MediaKind.Video);
+    private void AlikePhotos_Click(object sender, RoutedEventArgs e) => ShowAlike(MediaKind.Photo);
+
+    /// <summary>One window for each kind, beside this one: a long search may go on while the user works here.</summary>
+    private void ShowAlike(MediaKind kind)
+    {
+        if (Application.Current.Windows.OfType<SimilarWindow>().FirstOrDefault(w => w.Kind == kind) is { } open)
+        {
+            if (open.WindowState == WindowState.Minimized) open.WindowState = WindowState.Normal;
+            open.Activate();
+            return;
+        }
+        var w = new SimilarWindow(_vm, kind);
+        w.Left = Left + Math.Max(0, (ActualWidth - w.Width) / 2);
+        w.Top = Top + Math.Max(0, (ActualHeight - w.Height) / 2);
+        w.Show();
+    }
+
+    private void AlikeNames_Click(object sender, RoutedEventArgs e)
+    {
+        _vm.SaveTyped();
+        new NamesWindow(_vm) { Owner = this }.ShowDialog();
+        _vm.FinishNames();
+    }
 
     /// <summary>After an edit changed where files belong: show old and new places (and new shortcuts) and ask before moving.</summary>
     private bool AskMoveAfterEdit(List<MovePlan> plans)
@@ -173,9 +216,15 @@ public partial class MainWindow : Window
         FolderPopup.IsOpen = false;
         _vm.PickFolder(hit);
         // Show the folder list with the chosen folder in view.
+        CheckCurrentTab();
+        if (_vm.CurrentDimension.Visible.FirstOrDefault(x => x.IsSelected) is { } chosen) BrowseList.ScrollIntoView(chosen);
+    }
+
+    /// <summary>The app chose another list by itself: mark its tab.</summary>
+    private void CheckCurrentTab()
+    {
         if (DimTabs.ItemContainerGenerator.ContainerFromItem(_vm.CurrentDimension) is ContentPresenter { } tab
             && VisualTreeHelper.GetChildrenCount(tab) > 0 && VisualTreeHelper.GetChild(tab, 0) is RadioButton rb) rb.IsChecked = true;
-        if (_vm.CurrentDimension.Visible.FirstOrDefault(x => x.IsSelected) is { } chosen) BrowseList.ScrollIntoView(chosen);
     }
 
     private void BrowseList_MouseUp(object sender, MouseButtonEventArgs e)
@@ -195,9 +244,9 @@ public partial class MainWindow : Window
         if (entry != null && !_vm.CurrentDimension.IsFolder)
         {
             // Artist/genre/group/tag lists: values read from files (e.g. a converter's name) can be hidden.
-            if (!_vm.ComesFromFiles(_vm.CurrentDimension.Key, entry.Name)) { e.Handled = true; return; }
-            var hide = new MenuItem { Header = $"\"{entry.Name}\" değerini dosyalardan gelen bilgilerde gösterme" };
-            hide.Click += (_, _) => _vm.IgnoreFileValue(entry.Name);
+            if (_vm.KindOf(entry) is not { } kind || !_vm.ComesFromFiles(_vm.CurrentDimension.Key, entry.Value, kind)) { e.Handled = true; return; }
+            var hide = new MenuItem { Header = $"\"{entry.Value}\" değerini dosyalardan gelen bilgilerde gösterme" };
+            hide.Click += (_, _) => _vm.IgnoreFileValue(entry.Value, kind);
             menu.Items.Add(hide);
             return;
         }
@@ -403,12 +452,14 @@ public partial class MainWindow : Window
 
     private void People_Click(object sender, RoutedEventArgs e)
     {
-        new PeopleWindow(_vm, s =>
-        {
-            // The photo of a suggestion, in the faces window (it becomes the selection, so the panel shows it too).
-            _vm.SetSelection(new[] { s.Item });
-            OpenFaces(s.Item, Application.Current.Windows.OfType<PeopleWindow>().FirstOrDefault() ?? (Window)this);
-        }) { Owner = this }.ShowDialog();
+        new PeopleWindow(_vm, OpenSuggestion) { Owner = this }.ShowDialog();
+    }
+
+    /// <summary>The photo of a suggestion, in the faces window (it becomes the selection, so the panel shows it too).</summary>
+    private void OpenSuggestion(PersonSuggestion s)
+    {
+        _vm.SetSelection(new[] { s.Item });
+        OpenFaces(s.Item, Application.Current.Windows.OfType<TrainWindow>().FirstOrDefault() ?? Application.Current.Windows.OfType<PeopleWindow>().FirstOrDefault() ?? (Window)this, s.Box);
     }
 
     private void Faces_Click(object sender, RoutedEventArgs e)
@@ -417,12 +468,15 @@ public partial class MainWindow : Window
         OpenFaces(m, this);
     }
 
-    private void OpenFaces(MediaItem m, Window owner)
+    private void OpenFaces(MediaItem m, Window owner, FaceBox? asked = null)
     {
         // The people box as it is now (a name typed but not yet saved counts too).
         var people = EditModel.Split(_vm.Edit.Artist == EditModel.Mixed ? "" : _vm.Edit.Artist);
-        var w = new FacesWindow(m, m.Faces, people, _vm.KnownFaces(m)) { Owner = owner };
-        if (w.ShowDialog() == true) _vm.SaveFaces(w.ResultPeople, w.ResultFaces, w.ResultPrints);
+        var w = new FacesWindow(m, m.Faces, people, () => _vm.MatcherAsync(), _vm.AnswersFor(m), asked) { Owner = owner };
+        if (w.ShowDialog() != true) return;
+        _vm.SaveFaces(w.ResultPeople, w.ResultFaces, w.ResultPrints, w.ResultChecked);
+        if (w.ResultIgnored.Count > 0)
+            _vm.IgnoreFaces(w.ResultIgnored.Select(f => new PersonSuggestion(m, f.Box, "", 0, true, f.Print)).ToList(), compare: true);
     }
 
     /// <summary>Text boxes swallow the mouse wheel even when they have nothing to scroll; scroll the panel instead.</summary>

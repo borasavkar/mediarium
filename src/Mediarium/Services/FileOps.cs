@@ -39,7 +39,18 @@ public static class FileOps
     public static bool CanWriteTags(string path) =>
         FileTagWriter.CanWrite(path) || (MkvTagWriter.IsMkv(path) && MkvTagWriter.Available);
 
-    public sealed record WriteResult(int Written, int NotSupported, List<string> Errors);
+    /// <summary>Busy: open in another program (a player, for example), to be tried again when it is closed.</summary>
+    public sealed record WriteResult(int Written, int NotSupported, List<string> Errors, List<MediaItem> Busy);
+
+    private static bool IsSharing(int hr) => hr is unchecked((int)0x80070020) or unchecked((int)0x80070021) or unchecked((int)0x80030020) or unchecked((int)0x80030021);
+
+    /// <summary>Another program has the file open.</summary>
+    public static bool InUse(string path)
+    {
+        try { using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 1); return false; }
+        catch (IOException ex) { return IsSharing(ex.HResult); }
+        catch { return false; }
+    }
 
     public static FileTags TagsFor(MediaItem m) => new()
     {
@@ -51,44 +62,96 @@ public static class FileOps
         Tags = TagsForFile(m),
         Rating = m.Rating,
         Year = m.IsAudio ? m.Year : 0, // only songs have a year field Windows can write
+        // A place the app worked out from the position stays in the app; one the user typed or changed goes into the file.
+        Place = m.IsPhoto && m.UserFields.Contains(Fields.Place) ? m.Get(Fields.Place).FirstOrDefault() ?? "" : null,
         Faces = m.IsPhoto ? m.Faces.Where(f => f.HasName).ToArray() : Array.Empty<FaceBox>(),
     };
 
     /// <summary>
-    /// Photos: the people and the album are written as keywords too, because Apple Photos, Lightroom and most
+    /// Photos: the people, the album and a typed place are written as keywords too, because Apple Photos, Lightroom and most
     /// other programs read keywords but not people/album fields. (Hidden again when the file is read back.)
     /// </summary>
     private static string[] TagsForFile(MediaItem m)
     {
         if (!m.IsPhoto) return m.Get(Fields.Tag).ToArray();
         return m.Get(Fields.Tag).Concat(m.Get(Fields.Artist)).Concat(m.Get(Fields.Album))
+            .Concat(m.PlaceIsOwn ? m.Get(Fields.Place) : Array.Empty<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     /// <summary>Writes app data into the files' Windows properties. Updates size/date on the items afterwards.</summary>
-    public static Task<WriteResult> WriteTagsAsync(IReadOnlyList<MediaItem> items, IProgress<string>? progress) => Run(() =>
+    /// <param name="done">Called for each file that needs no other try: not for those open elsewhere or not found.</param>
+    /// <param name="missingOnly">Only files that don't hold the user's values yet; what they held before is noted in <see cref="OldValues"/>.</param>
+    /// <param name="keepDate">The files keep their modification date (writes the user didn't start file by file).</param>
+    public static Task<WriteResult> WriteTagsAsync(IReadOnlyList<MediaItem> items, IProgress<string>? progress, Action<MediaItem>? done = null,
+        bool missingOnly = false, bool keepDate = false, string? ffprobe = null) => Run(() =>
     {
         int written = 0, unsupported = 0, i = 0;
         var errors = new List<string>();
+        var busy = new List<MediaItem>();
         foreach (var m in items)
         {
             i++;
-            if (!CanWriteTags(m.Path)) { unsupported++; continue; }
+            if (!CanWriteTags(m.Path)) { unsupported++; done?.Invoke(m); continue; }
             if (items.Count > 1) progress?.Report($"Dosyalara yazılıyor… {i:N0} / {items.Count:N0}");
+            var date = File.GetLastWriteTimeUtc(m.Path);
+            void KeepDate() { if (keepDate && File.Exists(m.Path)) try { File.SetLastWriteTimeUtc(m.Path, date); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
             try
             {
+                if (missingOnly)
+                {
+                    var now = MkvTagWriter.IsMkv(m.Path) ? ffprobe == null ? null : FileTagReader.ReadWithFfprobe(m.Path, ffprobe, false) : FileTagWriter.Read(m.Path);
+                    if (now != null && HasUserValues(m, now)) { done?.Invoke(m); continue; }
+                    if (now != null) File.AppendAllText(OldValues, System.Text.Json.JsonSerializer.Serialize(new { At = DateTime.Now, m.Path, Tags = now }, WithFields) + "\n");
+                }
                 if (MkvTagWriter.IsMkv(m.Path)) MkvTagWriter.Write(m.Path, TagsFor(m));
                 else FileTagWriter.Write(m.Path, TagsFor(m));
+                KeepDate();
                 m.TagsRead = false; // read back what is now in the file
                 var fi = new FileInfo(m.Path);
                 m.Size = fi.Length;
                 m.Modified = fi.LastWriteTimeUtc;
                 written++;
             }
-            catch (Exception ex) { errors.Add($"{m.FileName}: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                if (IsSharing(ex.HResult) || InUse(m.Path)) { busy.Add(m); continue; }
+                KeepDate(); // part of it may have been written
+                errors.Add($"{m.FileName}: {ex.Message}");
+                if (!File.Exists(m.Path)) continue; // moved meanwhile, or its disk is gone: tried again at the next start
+            }
+            done?.Invoke(m);
         }
-        return new WriteResult(written, unsupported, errors);
+        return new WriteResult(written, unsupported, errors, busy);
     });
+
+    /// <summary>What files held before their missing values were filled in: one JSON line per file.</summary>
+    public static string OldValues => Path.Combine(Data.LibraryDb.AppDataDir, "dosyalardaki-eski-bilgiler.jsonl");
+    private static readonly System.Text.Json.JsonSerializerOptions WithFields = new()
+    { IncludeFields = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>Whether everything the user typed or chose for this item is in the file (values that only come from folder names don't count).</summary>
+    public static bool HasUserValues(MediaItem m, FileTags file)
+    {
+        static HashSet<string> Set(IEnumerable<string?> v) => v.SelectMany(x => (x ?? "").Split(';', ',')).Select(x => x.Trim())
+            .Where(x => x.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var want = TagsFor(m);
+        if (m.RatingFrom == RatingSource.User && file.Rating != m.Rating) return false;
+        if (m.RawTitle != null && !MkvTagWriter.IsMkv(m.Path) && (file.Title ?? "") != m.RawTitle) return false;
+        bool Differs(string field, IEnumerable<string?> wanted, IEnumerable<string?> there) => m.UserFields.Contains(field) && !Set(wanted).SetEquals(Set(there));
+        if (m.IsPhoto)
+        {
+            var words = Set(file.Tags);
+            if (m.UserFields.Contains(Fields.Tag) ? !words.SetEquals(Set(want.Tags))
+                : new[] { Fields.Artist, Fields.Album, Fields.Place }.Any(f => m.UserFields.Contains(f) && !Set(m.Get(f)).IsSubsetOf(words))) return false;
+            // Only JPEG has a place for people and places; elsewhere they are keywords.
+            return !PhotoPeople.CanWrite(m.Path)
+                || !Differs(Fields.Artist, want.Artists, file.Artists) && !Differs(Fields.Place, new[] { want.Place }, new[] { file.Place });
+        }
+        return !Differs(Fields.Artist, want.Artists, file.Artists) && !Differs(Fields.Genre, want.Genres, file.Genres)
+            && !Differs(Fields.Group, new[] { want.Group }, new[] { file.Group }) && !Differs(Fields.Album, new[] { want.Album }, new[] { file.Album })
+            && !Differs(Fields.Tag, want.Tags, file.Tags) && !(m.IsAudio && m.UserFields.Contains(Fields.Year) && file.Year != m.Year);
+    }
 
     /// <summary>Characters Windows doesn't allow in file names.</summary>
     public static string? ValidateName(string name)
