@@ -27,12 +27,14 @@ public static class FaceAi
     {
         try
         {
-            // Half of the processor at most: the background scan must not make the computer sluggish.
+            // One thread: the models are small (some 5 ms a look), more threads gain next to nothing and cost far more processor time.
+            // Without this, threads of the runtime also keep a core busy each while they wait for the next picture.
             var opt = new SessionOptions
             {
                 LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
-                IntraOpNumThreads = Math.Max(1, Environment.ProcessorCount / 2),
+                IntraOpNumThreads = 1,
             };
+            opt.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
             return (new InferenceSession(Resource("yunet.onnx"), opt), new FacePrinter(opt));
         }
         catch (Exception ex)
