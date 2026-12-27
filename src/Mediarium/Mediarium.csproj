@@ -11,7 +11,7 @@
     <AssemblyName>Mediarium</AssemblyName>
     <RootNamespace>Mediarium</RootNamespace>
     <Product>Mediarium</Product>
-    <Version>0.6.0.9</Version>
+    <Version>0.6.0.10</Version>
     <InvariantGlobalization>false</InvariantGlobalization>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <ApplicationIcon>Mediarium.ico</ApplicationIcon>

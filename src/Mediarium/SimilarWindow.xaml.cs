@@ -35,6 +35,9 @@ public partial class SimilarWindow : Window
         More.ToolTip = _video
             ? "Her video bir kez baştan sona okunur. İstediğiniz an durdurabilirsiniz; okunanlar saklanır, sonraki arama kaldığı yerden sürer."
             : "Aynı anın birkaç karesi: hangisinin kalacağına siz karar verirsiniz.";
+        MarkButton.ToolTip = _video
+            ? "Her kopya grubunda çözünürlüğü en yüksek olan kalır; çözünürlük aynıysa boyutu küçük olan. Ötekiler işaretlenir. Parçalar, kesin olmayanlar ve kalandan uzun olanlar işaretlenmez."
+            : "Her kopya grubunda en iyisi (çözünürlüğü, sonra dosyası en büyük olan) kalır, ötekiler işaretlenir. Benzer kareler işaretlenmez.";
         var (list, all) = (vm.AlikeScope(kind, onlyList: true).Count, vm.AlikeScope(kind, onlyList: false).Count);
         var noun = _video ? "video" : "fotoğraf";
         Scope.Items.Add($"Bütün {noun}lar ({all:N0})");
