@@ -53,6 +53,9 @@
                                         <DataTrigger Binding="{Binding Advice}" Value="Delete">
                                             <Setter Property="Background" Value="#A83A3A"/>
                                         </DataTrigger>
+                                        <DataTrigger Binding="{Binding LookFirst}" Value="True">
+                                            <Setter Property="Background" Value="#96650F"/>
+                                        </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>

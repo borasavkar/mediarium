@@ -130,9 +130,10 @@ public static class FaceAi
             int x0 = (int)Math.Clamp((cx - side / 2) * scale, 0, sw - 1), y0 = (int)Math.Clamp((cy - side / 2) * scale, 0, sh - 1);
             int cw = (int)Math.Min(side * scale, sw - x0), ch = (int)Math.Min(side * scale, sh - y0);
             if (cw < 2 || ch < 2) return null;
+            var turned = IsTurned(dec);
             var tr = new WinImg.BitmapTransform
             {
-                ScaledWidth = sw, ScaledHeight = sh, InterpolationMode = WinImg.BitmapInterpolationMode.Fant,
+                ScaledWidth = turned ? sh : sw, ScaledHeight = turned ? sw : sh, InterpolationMode = WinImg.BitmapInterpolationMode.Fant,
                 Bounds = new WinImg.BitmapBounds { X = (uint)x0, Y = (uint)y0, Width = (uint)cw, Height = (uint)ch },
             };
             var pd = await dec.GetPixelDataAsync(WinImg.BitmapPixelFormat.Bgra8, WinImg.BitmapAlphaMode.Premultiplied, tr,
@@ -146,6 +147,22 @@ public static class FaceAi
     }
 
     // ---------- picture ----------
+    /// <summary>The picture is stored on its side (a phone held upright). Windows scales it as it is stored and turns it afterwards:
+    /// the width to scale to is then the height as shown, and the other way round. (Cut-outs are counted in the turned picture.)</summary>
+    internal static bool IsTurned(WinImg.BitmapDecoder dec) => dec.OrientedPixelWidth != dec.PixelWidth;
+
+    /// <summary>See <see cref="IsTurned"/>. False if the photo can't be read.</summary>
+    public static async Task<bool> IsTurnedAsync(string path)
+    {
+        try
+        {
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(Path.GetFullPath(path));
+            using var st = await file.OpenReadAsync();
+            return IsTurned(await WinImg.BitmapDecoder.CreateAsync(st));
+        }
+        catch { return false; }
+    }
+
     private static async Task<(byte[] Px, int W, int H, int FullW, int FullH)> LoadAsync(string path)
     {
         var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(Path.GetFullPath(path));
@@ -153,14 +170,16 @@ public static class FaceAi
         var dec = await WinImg.BitmapDecoder.CreateAsync(st);
         uint w = dec.OrientedPixelWidth, h = dec.OrientedPixelHeight;
         var s = Math.Min(1.0, (double)MaxSide / Math.Max(w, h));
+        uint sw = Math.Max(1, (uint)(w * s)), sh = Math.Max(1, (uint)(h * s));
+        var turned = IsTurned(dec);
         var tr = new WinImg.BitmapTransform
         {
-            ScaledWidth = Math.Max(1, (uint)(w * s)), ScaledHeight = Math.Max(1, (uint)(h * s)),
+            ScaledWidth = turned ? sh : sw, ScaledHeight = turned ? sw : sh,
             InterpolationMode = WinImg.BitmapInterpolationMode.Fant,
         };
         var pd = await dec.GetPixelDataAsync(WinImg.BitmapPixelFormat.Bgra8, WinImg.BitmapAlphaMode.Premultiplied, tr,
             WinImg.ExifOrientationMode.RespectExifOrientation, WinImg.ColorManagementMode.DoNotColorManage);
-        return (pd.DetachPixelData(), (int)tr.ScaledWidth, (int)tr.ScaledHeight, (int)w, (int)h);
+        return (pd.DetachPixelData(), (int)sw, (int)sh, (int)w, (int)h);
     }
 
     /// <summary>Colour at (x, y) with bilinear blending: blue, green, red.</summary>

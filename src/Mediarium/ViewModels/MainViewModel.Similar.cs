@@ -33,6 +33,8 @@ public sealed class AlikeFile(MediaItem item, string note, bool spare, AlikeAdvi
     public bool Spare { get; } = spare;
     public AlikeAdvice Advice { get; } = advice;
     public string AdviceText => Advice switch { AlikeAdvice.Keep => "TUT", AlikeAdvice.Delete => "SİLİNEBİLİR", _ => "" };
+    /// <summary>It can go, but the user should look first: such a file is never marked for them.</summary>
+    public bool LookFirst => Advice == AlikeAdvice.Delete && !Spare;
     /// <summary>The reason for the advice.</summary>
     public string Why { get; } = why;
     public string Details => string.Join(" · ", new[] { Item.DurationText, Item.ResolutionText, Item.Extension.TrimStart('.').ToUpperInvariant() }.Where(t => t.Length > 0));
@@ -41,11 +43,13 @@ public sealed class AlikeFile(MediaItem item, string note, bool spare, AlikeAdvi
     public bool Marked { get => _marked; set => Set(ref _marked, value); }
 }
 
-/// <summary>Files that show the same, the best first.</summary>
+/// <summary>Files that show the same: those to keep first, those that can go last.</summary>
 public sealed class AlikeGroup
 {
     public List<AlikeFile> Files { get; }
     public string Header { get; }
+    /// <summary>The place in the list: certain copies first, then what the user has to look at.</summary>
+    public int Rank { get; }
     /// <summary>Bytes in copies of which a better one is there.</summary>
     public long Spare => Files.Where(f => f.Spare).Sum(f => f.Item.Size);
 
@@ -81,10 +85,15 @@ public sealed class AlikeGroup
             }
             Files.Add(new AlikeFile(m, note, spare));
         }
-        if (better.Count > 0) Files = Files.Select(f => Advise(f, better)).ToList();
+        var maybe = LessCertain(pairs, items, better);
+        Files = Files.Select(f => maybe.TryGetValue(f.Item, out var m) ? new AlikeFile(f.Item, f.Note, false, AlikeAdvice.Delete, m.Why)
+            : Advise(f, better) is { Advice: not AlikeAdvice.None } sure ? sure
+            : maybe.Values.FirstOrDefault(x => x.Stays == f.Item) is { Stays: not null } k ? new AlikeFile(f.Item, f.Note, false, AlikeAdvice.Keep, k.StaysWhy) : f)
+            .OrderBy(f => f.Advice switch { AlikeAdvice.Keep => 0, AlikeAdvice.None => 1, _ => 2 }).ToList(); // what stays above, what can go below
         var noun = items[0].IsPhoto ? "fotoğraf" : "video";
-        Header = $"{items.Count} {noun} · " + (!pairs.All(p => p.Sure) ? "kopya olabilir, silmeden önce bakın" : pairs.All(p => p.Kind == AlikeKind.Copy) ? "kopya" : pairs.Any(p => p.Kind == AlikeKind.Shot) ? "benzer kareler"
-            : pieces.Count == pairs.Count ? "biri ötekinin parçası" : "kopya ve parça");
+        (Rank, var what) = !pairs.All(p => p.Sure) ? (2, "kopya olabilir, silmeden önce bakın") : pairs.All(p => p.Kind == AlikeKind.Copy) ? (0, "kopya")
+            : pairs.Any(p => p.Kind == AlikeKind.Shot) ? (4, "benzer kareler") : pieces.Count == pairs.Count ? (3, "biri ötekinin parçası") : (1, "kopya ve parça");
+        Header = $"{items.Count} {noun} · {what}";
         if (items[0].Artists is { Length: > 0 } who) Header += $" · {who}";
     }
 
@@ -94,13 +103,43 @@ public sealed class AlikeGroup
     /// <summary>The size of the picture. Of videos in blocks of 16: 1080 and 1088 lines, or 852 and 854 points, are the same resolution.</summary>
     private static long Points(MediaItem m) => m.IsPhoto ? (long)m.Width * m.Height : (long)Math.Round(m.Width / 16.0) * (long)Math.Round(m.Height / 16.0);
 
+    /// <summary>
+    /// What could go among videos that are only probably copies, or of which one is a piece of the other. Of a piece nothing is lost
+    /// if the longer one is as good; a better picture wins over a little more length. A file that stays for one never goes for another.
+    /// </summary>
+    private static Dictionary<MediaItem, (MediaItem Stays, string Why, string StaysWhy)> LessCertain(List<AlikePair> pairs, List<MediaItem> items, Dictionary<MediaItem, MediaItem> better)
+    {
+        var maybe = new Dictionary<MediaItem, (MediaItem Stays, string Why, string StaysWhy)>();
+        foreach (var p in pairs.Where(p => p.Kind == AlikeKind.Piece || p.Kind == AlikeKind.Copy && !p.Sure).OrderBy(p => p.Sure ? 0 : 1))
+        {
+            if (p.A.IsPhoto || Points(p.A) == 0 || Points(p.B) == 0) continue;
+            var (stays, goes) = items.IndexOf(p.A) < items.IndexOf(p.B) ? (p.A, p.B) : (p.B, p.A);
+            var inside = false;
+            if (p.Kind == AlikeKind.Piece)
+            {
+                var (part, whole, start) = p.A.Duration <= p.B.Duration ? (p.A, p.B, p.Shift) : (p.B, p.A, -p.Shift);
+                inside = Points(part) <= Points(whole);
+                if (inside ? start < -LongerBy || start + part.Duration > whole.Duration + LongerBy : part.Duration < 0.9 * whole.Duration) continue;
+                (stays, goes) = inside ? (whole, part) : (part, whole);
+            }
+            if (better.ContainsKey(goes) || maybe.ContainsKey(goes) || better.ContainsKey(stays) || maybe.ContainsKey(stays)
+                || better.ContainsValue(goes) || maybe.Values.Any(x => x.Stays == goes)) continue;
+            var (lower, same) = (Points(goes) < Points(stays), goes.Size == stays.Size);
+            var why = lower ? "çözünürlüğü daha düşük" : inside ? "aynı çözünürlükte" : same ? "aynı çözünürlükte, aynı boyutta" : "aynı çözünürlükte, boyutu daha büyük";
+            var staysWhy = lower ? "çözünürlüğü daha yüksek" : inside ? "aynı çözünürlükte" : same ? "aynı çözünürlükte, aynı boyutta" : "aynı çözünürlükte, boyutu daha küçük";
+            var longer = goes.Duration - stays.Duration;
+            maybe[goes] = (stays, "önce bakın · " + (inside ? "uzun olanın içinde var, " : longer > LongerBy ? $"{Clock(longer)} daha uzun ama " : "") + why, (inside ? "daha uzun, " : "") + staysWhy);
+        }
+        return maybe;
+    }
+
     private static AlikeFile Advise(AlikeFile f, Dictionary<MediaItem, MediaItem> better)
     {
         var m = f.Item;
         if (better.TryGetValue(m, out var stays))
         {
             var why = Points(m) < Points(stays) ? "çözünürlüğü daha düşük" : m.Size > stays.Size ? "aynı çözünürlükte, boyutu daha büyük" : "aynı çözünürlükte, aynı boyutta";
-            if (!f.Spare) why = $"{Clock(m.Duration - stays.Duration)} daha uzun, silmeden önce bakın · {why}";
+            if (!f.Spare) why = $"önce bakın · {Clock(m.Duration - stays.Duration)} daha uzun ama {why}";
             return new AlikeFile(m, f.Note, f.Spare, AlikeAdvice.Delete, why);
         }
         var others = better.Where(b => b.Value == m).Select(b => b.Key).ToList();
@@ -156,7 +195,7 @@ public sealed partial class MainViewModel
     /// <summary>Whether a file can still be shown (not deleted, not put in the archive meanwhile).</summary>
     public bool StillShown(MediaItem m) => !m.Missing && Visible(m) && InLibrary(m);
 
-    /// <summary>Puts pairs together: if A is like B and B like C, the three are one group. The groups that free the most room come first.</summary>
+    /// <summary>Puts pairs together: if A is like B and B like C, the three are one group. Certain copies come first, among them the groups that free the most room.</summary>
     public static List<AlikeGroup> GroupAlike(IEnumerable<AlikePair> pairs)
     {
         var all = pairs.ToList();
@@ -173,7 +212,7 @@ public sealed partial class MainViewModel
             boss.TryAdd(b, b);
             if (a != b) boss[b] = a;
         }
-        return all.GroupBy(p => Top(p.A)).Select(g => new AlikeGroup(g.ToList())).OrderByDescending(g => g.Spare).ThenBy(g => g.Files[0].Item.Title).ToList();
+        return all.GroupBy(p => Top(p.A)).Select(g => new AlikeGroup(g.ToList())).OrderBy(g => g.Rank).ThenByDescending(g => g.Spare).ThenBy(g => g.Files[0].Item.Title).ToList();
     }
 
     /// <summary>To the Recycle Bin, like deleting from the list. What was typed in the main window but not saved yet is saved first.</summary>

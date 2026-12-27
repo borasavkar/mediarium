@@ -164,15 +164,17 @@ public sealed partial class MainViewModel
                     kv => kv.Value.Select(f => (FaceBox.Parse(f.Box + "|")!, f.Print)).Where(f => f.Item1 != null).ToList());
                 NotifyPeople();
             }
+            var turned = await ForgetTurnedAsync();
+            if (_closing || !FaceScan) return;
             do
             {
                 _faceRestart = false;
                 // Nobody named yet: there is nobody to look for.
                 if (NamesFromFiles().Count == 0 && await Task.Run(() => _db.FacePrints().Count) == 0 || !await Task.Run(() => FaceAi.Available)) break;
-                // Named faces whose print comes from another model: their photos first, so there is something to compare with.
+                // Named faces whose print comes from another model (or from a picture read wrongly): their photos first, so there is something to compare with.
                 var old = await Task.Run(() => _db.SureFaces().Select(p => (Table: "face_sure", p.MediaId, p.Box, p.Print))
                     .Concat(_db.FacePrints().Select(p => (Table: "face_print", p.MediaId, p.Box, p.Print)))
-                    .Where(p => p.Print.Length != Edition.PrintSize && FaceBox.Parse(p.Box) != null).ToLookup(p => p.MediaId));
+                    .Where(p => (p.Print.Length != Edition.PrintSize || turned.Contains(p.MediaId)) && FaceBox.Parse(p.Box) != null).ToLookup(p => p.MediaId));
                 var todo = FacePhotos().Where(m => !_found.ContainsKey(m.Id)).OrderByDescending(m => old.Contains(m.Id)).ToList();
                 var match = Stopwatch.StartNew();
                 var shown = Stopwatch.StartNew();
@@ -215,10 +217,42 @@ public sealed partial class MainViewModel
                     if (match.ElapsedMilliseconds > 20000 && !old.Contains(id)) { MatchFaces(all: false); match.Restart(); }
                 }
                 MatchFaces(all: false);
+                turned.Clear(); // done
             } while (_faceRestart && !_closing);
         }
         catch (Exception ex) { App.Log(ex); }
         finally { FaceStatus = ""; }
+    }
+
+    /// <summary>
+    /// Up to 0.6.0.13 photos stored on their side were read wrongly and next to no faces were found in them: once, these are
+    /// marked to be scanned again. Returns them.
+    /// </summary>
+    private async Task<HashSet<long>> ForgetTurnedAsync()
+    {
+        const string done = "faces_turned";
+        var turned = new HashSet<long>();
+        if (_db.GetSetting(done) == "1") return turned;
+        var scanned = FacePhotos().Where(m => _found!.ContainsKey(m.Id) && Path.GetExtension(m.Path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".jpe" or ".tif" or ".tiff")
+            .Select(m => (m.Id, m.Path)).ToList();
+        var n = 0;
+        foreach (var some in scanned.Chunk(40))
+        {
+            if (_closing || !FaceScan) return turned; // next time from the start
+            FaceStatus = $"Yan kaydedilmiş fotoğraflar aranıyor: {n:N0} / {scanned.Count:N0}";
+            var found = await Task.Run(async () =>
+            {
+                var ids = new System.Collections.Concurrent.ConcurrentBag<long>();
+                await Parallel.ForEachAsync(some, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (p, _) => { if (await FaceAi.IsTurnedAsync(p.Path).ConfigureAwait(false)) ids.Add(p.Id); });
+                return ids;
+            });
+            turned.UnionWith(found);
+            n += some.Length;
+        }
+        await Task.Run(() => _db.ForgetFoundFaces(turned));
+        lock (_found!) foreach (var id in turned) _found.Remove(id);
+        _db.SetSetting(done, "1");
+        return turned;
     }
 
     /// <summary>A found face's box as stored (no name).</summary>

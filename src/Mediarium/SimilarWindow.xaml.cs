@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Mediarium.Models;
@@ -134,9 +135,9 @@ public partial class SimilarWindow : Window
     {
         if (_closed) return;
         _pairs = _pairs.Where(p => _vm.StillShown(p.A) && _vm.StillShown(p.B)).ToList();
-        // Groups already shown keep their order, new finds go to the end.
+        // Certain copies first; among the groups of one sort, those already shown keep their order and new finds go to the end.
         int Place(AlikeGroup g) => g.Files.Min(f => _places.GetValueOrDefault(f.Item, int.MaxValue));
-        var groups = MainViewModel.GroupAlike(_pairs).OrderBy(Place).ToList();
+        var groups = MainViewModel.GroupAlike(_pairs).OrderBy(g => g.Rank).ThenBy(Place).ToList();
         _places = groups.SelectMany((g, i) => g.Files.Select(f => (f.Item, i))).ToDictionary(x => x.Item, x => x.i);
         _filling = true;
         foreach (var f in groups.SelectMany(g => g.Files))
@@ -150,12 +151,36 @@ public partial class SimilarWindow : Window
         // The list keeps its place while finds come in and files go.
         var scroller = NamesWindow.FindScroller(Rows);
         var at = scroller?.VerticalOffset ?? 0;
+        var seen = at > 0 ? FirstSeen(scroller!) : null;
         Rows.ItemsSource = rows;
         scroller?.ScrollToVerticalOffset(at);
+        if (seen is { } s && rows.OfType<AlikeFile>().FirstOrDefault(f => f.Item == s.Item) is { } same) KeepInPlace(scroller!, same, s.Y);
         Empty.Text = rows.Count > 0 ? "" : _search != null ? "Aranıyor…" : _searched ? "Benzer dosya bulunamadı." : _video ? "Başlamak için \"Ara\"ya basın." : "";
         MarkButton.IsEnabled = groups.Any(g => g.Spare > 0);
         MarkButton.Content = groups.Sum(g => g.Spare) is > 0 and var spare ? $"Fazla kopyaları işaretle ({MediaItem.SizeOf(spare)})" : "Fazla kopyaları işaretle";
         ShowMarked();
+    }
+
+    /// <summary>The first file that is wholly in view, and how far from the top.</summary>
+    private (MediaItem Item, double Y)? FirstSeen(ScrollViewer scroller)
+    {
+        for (var i = 0; i < Rows.Items.Count; i++)
+            if (Rows.Items[i] is AlikeFile f && Rows.ItemContainerGenerator.ContainerFromIndex(i) is FrameworkElement { IsVisible: true } row
+                && row.TranslatePoint(default, scroller).Y is >= 0 and var y && y < scroller.ViewportHeight) return (f.Item, y);
+        return null;
+    }
+
+    /// <summary>A find put in above must not move the rows away under the mouse: the next click could be "Sil".</summary>
+    private void KeepInPlace(ScrollViewer scroller, AlikeFile file, double y)
+    {
+        for (var i = 0; i < 3; i++) // heights of rows out of view are estimates until they are shown
+        {
+            Rows.UpdateLayout();
+            if (Rows.ItemContainerGenerator.ContainerFromItem(file) is not FrameworkElement row) { Rows.ScrollIntoView(file); continue; }
+            var off = row.TranslatePoint(default, scroller).Y - y;
+            if (Math.Abs(off) < 0.5) return;
+            scroller.ScrollToVerticalOffset(scroller.VerticalOffset + off);
+        }
     }
 
     private IEnumerable<AlikeGroup> Groups => (Rows.ItemsSource as IEnumerable<object> ?? Array.Empty<object>()).OfType<AlikeGroup>();

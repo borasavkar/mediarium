@@ -35,9 +35,11 @@ public static class FaceFinder
             if (w == 0 || h == 0) return result;
             // Larger pictures find no more faces (tried up to full size) and take longer.
             var scale = Math.Min(1.0, 1600.0 / Math.Max(w, h));
+            uint sw = Math.Max(1, (uint)(w * scale)), sh = Math.Max(1, (uint)(h * scale));
+            var turned = FaceAi.IsTurned(decoder);
             var transform = new BitmapTransform
             {
-                ScaledWidth = Math.Max(1, (uint)(w * scale)), ScaledHeight = Math.Max(1, (uint)(h * scale)),
+                ScaledWidth = turned ? sh : sw, ScaledHeight = turned ? sw : sh,
                 InterpolationMode = BitmapInterpolationMode.Fant,
             };
             using var color = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
